@@ -57,6 +57,8 @@ button:disabled { cursor: default; opacity: 0.45; }
 .quiet { color: var(--muted); line-height: 1.6; }
 .textish { border: 0; background: transparent; color: var(--muted); padding: 6px; }
 .home-main footer { margin-top: 28px; color: var(--muted); font-size: 13px; }
+.home-main footer p { margin: 0 0 6px; }
+.home-main footer a { color: var(--green); }
 
 .primary, .ghost, .danger {
   border-radius: 999px; min-height: 36px; padding: 8px 16px; border: 1px solid transparent;

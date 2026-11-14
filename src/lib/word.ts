@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer'
 import {
   AlignmentType,
   BorderStyle,
@@ -18,6 +19,7 @@ import {
   type ParagraphChild,
 } from 'docx'
 import mammoth from 'mammoth'
+import { extractDoc } from './doc-ole'
 
 type Marks = { bold?: boolean; italics?: boolean; underline?: boolean }
 type Block = Paragraph | Table
@@ -57,6 +59,40 @@ export function sanitizeHtml(html: string): string {
 }
 
 export async function docxToHtml(buffer: ArrayBuffer): Promise<string> {
+  return wordFileToHtml(buffer)
+}
+
+export async function wordFileToHtml(buffer: ArrayBuffer): Promise<string> {
+  const head = new Uint8Array(buffer.slice(0, 8))
+  const ole = head[0] === 0xd0 && head[1] === 0xcf && head[2] === 0x11 && head[3] === 0xe0
+  if (ole) return docBinaryToHtml(buffer)
+  return docxXmlToHtml(buffer)
+}
+
+async function docBinaryToHtml(buffer: ArrayBuffer): Promise<string> {
+  try {
+    const extracted = await extractDoc(Buffer.from(buffer))
+    return plainTextToHtml(extracted.getBody())
+  } catch (err) {
+    if (err instanceof Error && /[\u4e00-\u9fff]/.test(err.message)) throw err
+    throw new Error('这个 Word 文件打不开，可能已损坏或已加密。')
+  }
+}
+
+function plainTextToHtml(text: string): string {
+  const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\u0000/g, '')
+  if (!normalized.trim()) return '<p></p>'
+  return normalized
+    .split('\n')
+    .map((line) => `<p>${escapeHtml(line) || '<br>'}</p>`)
+    .join('')
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+async function docxXmlToHtml(buffer: ArrayBuffer): Promise<string> {
   const withImages = {
     convertImage: mammoth.images.imgElement(async (image) => {
       const data = await image.readAsBase64String()

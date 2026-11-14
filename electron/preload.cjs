@@ -16,6 +16,12 @@ contextBridge.exposeInMainWorld('litoDesktop', {
     return file ? { name: file.name, path: file.path, bytes: toArrayBuffer(file.bytes) } : null
   },
   saveFile: (opts) => ipcRenderer.invoke('lito:save', opts),
+  takeLaunchFile: () => ipcRenderer.invoke('lito:take-launch-file'),
+  onOpenPath: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on('lito:open-path', listener)
+    return () => ipcRenderer.removeListener('lito:open-path', listener)
+  },
   pathForFile: (file) => {
     try {
       return webUtils.getPathForFile(file) || ''

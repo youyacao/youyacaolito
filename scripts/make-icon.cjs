@@ -1,78 +1,44 @@
 const fs = require('fs')
 const path = require('path')
-const zlib = require('zlib')
+const sharp = require('sharp')
 
-const sizes = [16, 32, 48, 256]
-const out = path.join(__dirname, '..', 'build', 'icon.ico')
+const root = path.join(__dirname, '..')
+const sizes = [16, 24, 32, 48, 64, 128, 256]
+const icons = [
+  ['src/img/logo.png', 'build/icon.ico', 'public/favicon.png'],
+  ['src/img/word.png', 'build/word.ico'],
+  ['src/img/excel.png', 'build/excel.ico'],
+  ['src/img/ppt.png', 'build/ppt.ico'],
+]
 
-function crc32(buf) {
-  let c = ~0
-  for (let i = 0; i < buf.length; i++) {
-    c ^= buf[i]
-    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1))
-  }
-  return ~c >>> 0
+async function rgba(file, size) {
+  return sharp(path.join(root, file))
+    .resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .ensureAlpha()
+    .raw()
+    .toBuffer()
 }
 
-function chunk(type, data) {
-  const length = Buffer.alloc(4)
-  length.writeUInt32BE(data.length)
-  const name = Buffer.from(type)
-  const crc = Buffer.alloc(4)
-  crc.writeUInt32BE(crc32(Buffer.concat([name, data])))
-  return Buffer.concat([length, name, data, crc])
-}
-
-function png(size) {
-  const stride = size * 4 + 1
-  const raw = Buffer.alloc(stride * size)
-  const radius = size * 0.22
+function dib(size, pixels) {
+  const header = Buffer.alloc(40)
+  header.writeUInt32LE(40, 0)
+  header.writeInt32LE(size, 4)
+  header.writeInt32LE(size * 2, 8)
+  header.writeUInt16LE(1, 12)
+  header.writeUInt16LE(32, 14)
+  const xor = Buffer.alloc(size * size * 4)
   for (let y = 0; y < size; y++) {
-    raw[y * stride] = 0
     for (let x = 0; x < size; x++) {
-      const color = pixel(x + 0.5, y + 0.5, size, radius)
-      const at = y * stride + 1 + x * 4
-      raw[at] = color[0]
-      raw[at + 1] = color[1]
-      raw[at + 2] = color[2]
-      raw[at + 3] = color[3]
+      const src = ((size - 1 - y) * size + x) * 4
+      const dst = (y * size + x) * 4
+      xor[dst] = pixels[src + 2]
+      xor[dst + 1] = pixels[src + 1]
+      xor[dst + 2] = pixels[src]
+      xor[dst + 3] = pixels[src + 3]
     }
   }
-  const ihdr = Buffer.alloc(13)
-  ihdr.writeUInt32BE(size, 0)
-  ihdr.writeUInt32BE(size, 4)
-  ihdr[8] = 8
-  ihdr[9] = 6
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk('IHDR', ihdr),
-    chunk('IDAT', zlib.deflateSync(raw)),
-    chunk('IEND', Buffer.alloc(0)),
-  ])
-}
-
-function pixel(x, y, size, radius) {
-  if (!inRoundRect(x, y, size, radius)) return [0, 0, 0, 0]
-  const nx = x / size - 0.5
-  const ny = y / size - 0.48
-  const leaf = (nx * nx) / 0.045 + (ny * ny) / 0.11 < 1 && ny < 0.22
-  const stem = Math.abs(nx + ny * 0.15) < 0.012 && ny > -0.02 && ny < 0.28
-  if (leaf || stem) return [247, 241, 228, 255]
-  return [31, 107, 69, 255]
-}
-
-function inRoundRect(x, y, size, radius) {
-  const inset = size * 0.06
-  const left = inset
-  const right = size - inset
-  const top = inset
-  const bottom = size - inset
-  if (x < left || x > right || y < top || y > bottom) return false
-  const cx = x < left + radius ? left + radius : x > right - radius ? right - radius : x
-  const cy = y < top + radius ? top + radius : y > bottom - radius ? bottom - radius : y
-  const dx = x - cx
-  const dy = y - cy
-  return dx * dx + dy * dy <= radius * radius
+  const maskRow = Math.ceil(size / 32) * 4
+  return Buffer.concat([header, xor, Buffer.alloc(maskRow * size)])
 }
 
 function ico(images) {
@@ -81,25 +47,36 @@ function ico(images) {
   header.writeUInt16LE(1, 2)
   header.writeUInt16LE(images.length, 4)
   let offset = 6 + images.length * 16
-  const entries = []
-  const parts = [header]
-  for (const image of images) {
+  const entries = images.map((image) => {
     const entry = Buffer.alloc(16)
     entry.writeUInt8(image.size >= 256 ? 0 : image.size, 0)
     entry.writeUInt8(image.size >= 256 ? 0 : image.size, 1)
     entry.writeUInt16LE(1, 4)
     entry.writeUInt16LE(32, 6)
-    entry.writeUInt32LE(image.png.length, 8)
+    entry.writeUInt32LE(image.data.length, 8)
     entry.writeUInt32LE(offset, 12)
-    entries.push(entry)
-    offset += image.png.length
-  }
-  return Buffer.concat([...parts, ...entries, ...images.map((image) => image.png)])
+    offset += image.data.length
+    return entry
+  })
+  return Buffer.concat([header, ...entries, ...images.map((image) => image.data)])
 }
 
-fs.mkdirSync(path.dirname(out), { recursive: true })
-fs.writeFileSync(
-  out,
-  ico(sizes.map((size) => ({ size, png: png(size) }))),
-)
-console.log(out)
+async function main() {
+  fs.mkdirSync(path.join(root, 'build'), { recursive: true })
+  fs.mkdirSync(path.join(root, 'public'), { recursive: true })
+  for (const [source, target, favicon] of icons) {
+    const images = []
+    for (const size of sizes) images.push({ size, data: dib(size, await rgba(source, size)) })
+    const out = path.join(root, target)
+    fs.writeFileSync(out, ico(images))
+    if (favicon) {
+      await sharp(path.join(root, source)).resize(256, 256).png().toFile(path.join(root, favicon))
+    }
+    console.log(out)
+  }
+}
+
+main().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})

@@ -1,16 +1,35 @@
-const { app, BrowserWindow, dialog, ipcMain } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron')
 const fs = require('fs/promises')
 const path = require('path')
 
 const OPEN_FILTERS = [
-  { name: '办公文件', extensions: ['docx', 'xlsx', 'xls', 'csv', 'pptx'] },
-  { name: 'Word 文档', extensions: ['docx'] },
+  { name: '办公文件', extensions: ['doc', 'docx', 'xlsx', 'xls', 'csv', 'ppt', 'pptx'] },
+  { name: 'Word 文档', extensions: ['doc', 'docx'] },
   { name: 'Excel 表格', extensions: ['xlsx', 'xls', 'csv'] },
-  { name: 'PowerPoint 演示文稿', extensions: ['pptx'] },
+  { name: 'PowerPoint 演示文稿', extensions: ['ppt', 'pptx'] },
 ]
+
+const OPEN_EXT = /\.(doc|docx|xls|xlsx|csv|ppt|pptx)$/i
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) app.quit()
+
+let mainWindow = null
+let pendingFile = ''
+
+function fileFromArgv(argv) {
+  for (const arg of argv.slice(1)) {
+    if (!arg || arg.startsWith('-')) continue
+    if (OPEN_EXT.test(arg)) return arg
+  }
+  return ''
+}
+
+function deliverFile(filePath) {
+  if (!filePath) return
+  pendingFile = filePath
+  if (mainWindow && !mainWindow.webContents.isLoading()) mainWindow.webContents.send('lito:open-path')
+}
 
 app.setAppUserModelId('com.youyacao.lito')
 
@@ -33,9 +52,17 @@ function createWindow() {
   })
   win.removeMenu()
   win.once('ready-to-show', () => win.show())
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  win.webContents.on('will-navigate', (event) => event.preventDefault())
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (event, url) => {
+    if (url.startsWith('file:')) return
+    event.preventDefault()
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url)
+  })
   win.loadFile(path.join(__dirname, '../dist/index.html'))
+  mainWindow = win
   return win
 }
 
@@ -101,11 +128,20 @@ async function readPath(filePath) {
   return fileResult(filePath, data)
 }
 
+ipcMain.handle('lito:take-launch-file', () => {
+  const file = pendingFile
+  pendingFile = ''
+  return file || null
+})
+
 app.whenReady().then(() => {
+  if (!gotLock) return
+  pendingFile = fileFromArgv(process.argv)
   const win = createWindow()
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
     if (win.isMinimized()) win.restore()
     win.focus()
+    deliverFile(fileFromArgv(argv))
   })
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

@@ -60,6 +60,28 @@ export function App() {
   }, [refreshRecents])
 
   useEffect(() => {
+    const desktop = window.litoDesktop
+    if (!desktop) return
+    const pull = () => {
+      void desktop.takeLaunchFile().then((filePath) => {
+        if (!filePath) return
+        void desktop.readFile(filePath).then((picked) => {
+          if (!picked) {
+            setError('没有找到这个文件，可能已经移动或删除。')
+            return
+          }
+          const file = new File([picked.bytes], picked.name)
+          confirmIfDirty(() => {
+            void openFile(file, { desktopPath: picked.path })
+          })
+        })
+      })
+    }
+    pull()
+    return desktop.onOpenPath(pull)
+  }, [])
+
+  useEffect(() => {
     if (!toast) return
     const timer = window.setTimeout(() => setToast(null), 2600)
     return () => window.clearTimeout(timer)
@@ -338,7 +360,7 @@ export function App() {
         ref={inputRef}
         className="file-input"
         type="file"
-        accept=".docx,.xlsx,.xls,.csv,.pptx"
+        accept=".doc,.docx,.xlsx,.xls,.csv,.ppt,.pptx"
         onChange={(event) => {
           const file = event.target.files?.[0]
           event.target.value = ''

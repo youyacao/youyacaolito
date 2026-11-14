@@ -19,6 +19,8 @@ export type LitoDesktop = {
     forcePicker?: boolean
     ext: string
   }) => Promise<{ name: string; path: string } | null>
+  takeLaunchFile: () => Promise<string | null>
+  onOpenPath: (callback: () => void) => () => void
   pathForFile: (file: File) => string
 }
 

@@ -1,6 +1,6 @@
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
-import { docxToHtml, htmlToDocx } from './word'
+import { docxToHtml, htmlToDocx, wordFileToHtml } from './word'
 
 async function documentXml(blob: Blob): Promise<string> {
   const zip = await JSZip.loadAsync(await blob.arrayBuffer())
@@ -20,6 +20,18 @@ describe('word documents', () => {
     expect(xml).toContain('第一')
     expect(xml).toContain('格')
     expect(xml).toContain('<w:b')
+  })
+
+  it('reads a docx that still uses the old .doc name', async () => {
+    const blob = await htmlToDocx('<p>旧文档</p>', '旧.doc')
+    const html = await wordFileToHtml(await blob.arrayBuffer())
+    expect(html).toContain('旧文档')
+  })
+
+  it('rejects a broken .doc', async () => {
+    const bytes = new Uint8Array(512)
+    bytes.set([0xd0, 0xcf, 0x11, 0xe0], 0)
+    await expect(wordFileToHtml(bytes.buffer)).rejects.toThrow('打不开')
   })
 
   it('reads a document it wrote', async () => {

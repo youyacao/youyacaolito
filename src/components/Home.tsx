@@ -91,7 +91,19 @@ export function Home({
             )}
           </section>
         )}
-        <footer>支持 .docx、.xlsx、.xls、.csv、.pptx 的基础编辑。不联网，不上传。</footer>
+        <footer>
+          <p>支持 .doc、.docx、.xlsx、.xls、.csv、.pptx 的基础编辑。不联网，不上传。</p>
+          <p>
+            成都市一颗优雅草科技有限公司 · 官网{' '}
+            <a href="https://www.youyacao.com" target="_blank" rel="noreferrer">
+              www.youyacao.com
+            </a>
+            {' '}· 优雅草软件大全{' '}
+            <a href="https://www.youyacao.cn" target="_blank" rel="noreferrer">
+              www.youyacao.cn
+            </a>
+          </p>
+        </footer>
       </main>
     </div>
   )

@@ -3,7 +3,7 @@ import { ensureExt, type Kind } from './kind'
 import { blankPptx, parsePpt, type Deck } from './ppt'
 import { readSheets } from './sheetio'
 import type { OpenDoc } from '../types'
-import { docxToHtml } from './word'
+import { wordFileToHtml } from './word'
 
 export function createWord(): OpenDoc {
   return {
@@ -46,13 +46,16 @@ export async function openArrayBuffer(
   if (buffer.byteLength > 80 * 1024 * 1024) throw new Error('文件超过 80MB，这一版先不打开。')
   const kind = detectKind(name, buffer)
   const id = crypto.randomUUID()
+  const lower = name.toLowerCase()
   const nextName =
-    kind === 'sheet' && !name.toLowerCase().endsWith('.xlsx')
+    kind === 'sheet' && !lower.endsWith('.xlsx')
       ? ensureExt(name.replace(/\.[^.]+$/, ''), '.xlsx')
-      : name
+      : kind === 'word' && lower.endsWith('.doc')
+        ? ensureExt(name.replace(/\.[^.]+$/, ''), '.docx')
+        : name
   try {
     if (kind === 'word') {
-      return { id, kind, name: nextName, handle, dirty: false, wordHtml: await docxToHtml(buffer) }
+      return { id, kind, name: nextName, handle, dirty: false, wordHtml: await wordFileToHtml(buffer) }
     }
     if (kind === 'sheet') {
       return { id, kind, name: nextName, handle, dirty: false, sheets: await readSheets(buffer, name) }
@@ -66,13 +69,19 @@ export async function openArrayBuffer(
 
 function detectKind(name: string, buffer: ArrayBuffer): Kind {
   const ext = name.split('.').pop()?.toLowerCase() ?? ''
-  if (ext === 'doc' || ext === 'docm') throw new Error('旧版或带宏的 Word 还不能直接打开，请先另存为 .docx。')
-  if (ext === 'ppt' || ext === 'pptm') throw new Error('旧版或带宏的演示文稿还不能直接打开，请先另存为 .pptx。')
-  if (ext === 'xlsm' || ext === 'xltm') throw new Error('带宏的表格还不能直接打开，请先另存为 .xlsx。')
-  const head = new Uint8Array(buffer.slice(0, 4))
+  const head = new Uint8Array(buffer.slice(0, 8))
   const zip = head[0] === 0x50 && head[1] === 0x4b
+  const ole = head[0] === 0xd0 && head[1] === 0xcf && head[2] === 0x11 && head[3] === 0xe0
+  if (ext === 'docm') throw new Error('带宏的 Word 还不能直接打开，请先另存为 .docx。')
+  if (ext === 'pptm') throw new Error('带宏的演示文稿还不能直接打开，请先另存为 .pptx。')
+  if (ext === 'xlsm' || ext === 'xltm') throw new Error('带宏的表格还不能直接打开，请先另存为 .xlsx。')
+  if (ext === 'ppt') throw new Error('旧版 .ppt 还不能直接编辑，请先另存为 .pptx。')
+  if (ext === 'doc') {
+    if (!zip && !ole) throw new Error('这个 Word 文件打不开，可能已损坏或已加密。')
+    return 'word'
+  }
   if (ext === 'docx') {
-    if (!zip) throw new Error('这个 Word 文件不是 .docx，可能是旧版或加密文件。')
+    if (!zip && !ole) throw new Error('这个 Word 文件不是 .docx，可能已加密或损坏。')
     return 'word'
   }
   if (ext === 'pptx') {
@@ -84,11 +93,11 @@ function detectKind(name: string, buffer: ArrayBuffer): Kind {
     return 'sheet'
   }
   if (ext === 'xls' || ext === 'csv') return 'sheet'
-  throw new Error('请打开 Word（.docx）、表格（.xlsx / .xls / .csv）或演示文稿（.pptx）。')
+  throw new Error('请打开 Word（.doc / .docx）、表格（.xlsx / .xls / .csv）或演示文稿（.pptx）。')
 }
 
 function fallbackMessage(kind: Kind): string {
-  if (kind === 'word') return '这个 Word 文件打不开，可能已损坏，或不是 .docx。'
+  if (kind === 'word') return '这个 Word 文件打不开，可能已损坏，或不是 .doc / .docx。'
   if (kind === 'sheet') return '这个表格打不开，可能已损坏。'
   return '这个演示文稿打不开，可能已损坏，或不是 .pptx。'
 }
