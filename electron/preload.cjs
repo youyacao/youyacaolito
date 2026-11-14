@@ -7,8 +7,8 @@ function toArrayBuffer(data) {
 }
 
 contextBridge.exposeInMainWorld('litoDesktop', {
-  pickOpen: async () => {
-    const file = await ipcRenderer.invoke('lito:open')
+  pickOpen: async (kind) => {
+    const file = await ipcRenderer.invoke('lito:open', kind || 'word')
     return file ? { name: file.name, path: file.path, bytes: toArrayBuffer(file.bytes) } : null
   },
   readFile: async (filePath) => {

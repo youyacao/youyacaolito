@@ -1,7 +1,7 @@
 {
   "name": "youyacaolito",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "纯本地、无广告的轻量办公三件套，打开和编辑 Word、Excel、PPT。",
   "author": "成都市一颗优雅草科技有限公司",
@@ -16,6 +16,7 @@
     "dist:win": "npm run icon && tsc --noEmit && vite build && electron-builder --win nsis --x64"
   },
   "dependencies": {
+    "buffer": "^5.7.1",
     "docx": "^9.5.1",
     "jszip": "^3.10.1",
     "mammoth": "^1.9.1",
@@ -98,7 +99,7 @@
     "nsis": {
       "oneClick": false,
       "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
+      "allowToChangeInstallationDirectory": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "优雅草 Lito",

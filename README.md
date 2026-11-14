@@ -43,13 +43,13 @@
 
 ## 开始使用
 
-安装包在 `release/YouyacaoLito-Setup-0.1.0.exe`。双击后先看到安装说明：
+安装包在 `release/YouyacaoLito-Setup-0.1.1.exe`。双击后先看到安装说明：
 
 - 成都市一颗优雅草科技有限公司
 - 官网 [www.youyacao.com](https://www.youyacao.com)
 - 优雅草软件大全 [www.youyacao.cn](https://www.youyacao.cn)
 
-然后可以选择安装目录。安装完成后，安装程序会给出默认勾选的选项：
+然后选择安装位置。点「浏览」选中一个本地路径后，安装程序会自动在该路径下使用 `youyacaolito` 文件夹，不会直接装进所选的根目录。安装完成后，安装程序会给出默认勾选的选项：
 
 - 关联 Word、Excel、PPT 相关格式
 - 创建右键快捷方式（在这些文件上右键，选择「用优雅草 Lito 打开」）
@@ -68,7 +68,7 @@
 
 双击这些文件会用优雅草 Lito 打开。如果这台电脑已经把它们交给别的软件，Windows 可能会再问一次用哪个程序打开。
 
-打开软件后，用「打开文件」选择本机的 Word、Excel 或 PPT。保存会写回原来的文件；.doc、.xls、.csv 会另存为新的 .docx 或 .xlsx。也可以把文件拖进窗口。一次只打开一个文件。
+打开软件后默认进入 Word。可以选择「新建空白 Word」，或「打开已有 Word」浏览本机的 .doc、.docx，打开后直接编辑。保存会写回原来的文件；.doc 会另存为新的 .docx。也可以把文件拖进窗口。一次只打开一个文件。
 
 这个安装包没有代码签名。Windows 第一次运行时可能会提示未知发布者，确认是你自己生成的安装包后可以继续。
 
@@ -115,7 +115,7 @@ npm install
 npm run dev       # 本机预览，仅监听 127.0.0.1:5173
 npm test          # 格式读写测试
 npm run build     # 类型检查并生成 dist
-npm run dist:win  # 生成 Windows 安装包 release/YouyacaoLito-Setup-0.1.0.exe
+npm run dist:win  # 生成 Windows 安装包 release/YouyacaoLito-Setup-0.1.1.exe
 ```
 
 | 目录 | 内容 |

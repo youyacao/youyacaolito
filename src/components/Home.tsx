@@ -1,12 +1,12 @@
 import { KIND_META } from '../lib/kind'
 import type { RecentItem } from '../lib/recent'
-import { IconDoc, IconSheet, IconSlide, Leaf } from './icons'
+import { IconSheet, IconSlide, Leaf } from './icons'
 
 export function Home({
   dragging,
   recents,
   canRemember,
-  onOpen,
+  onOpenWord,
   onNewWord,
   onNewSheet,
   onNewSlide,
@@ -16,7 +16,7 @@ export function Home({
   dragging: boolean
   recents: RecentItem[]
   canRemember: boolean
-  onOpen: () => void
+  onOpenWord: () => void
   onNewWord: () => void
   onNewSheet: () => void
   onNewSlide: () => void
@@ -34,25 +34,21 @@ export function Home({
               <h1>优雅草 Lito</h1>
             </div>
           </div>
-          <p className="lede">纯本地 · 无广告 · 打开即用</p>
-          <p className="desc">打开和编辑 Word、PPT、Excel。没有云，没有账号，文件只留在这台电脑上。</p>
+          <p className="lede">Word</p>
+          <p className="desc">打开和编辑本机的 Word 文档。没有云，没有账号，文件只留在这台电脑上。</p>
           <div className="hero-actions">
-            <button type="button" className="primary xl" onClick={onOpen}>
-              打开文件
+            <button type="button" className="primary xl" onClick={onNewWord}>
+              新建空白 Word
             </button>
-            <span className="or">或把文件拖进窗口 · Ctrl+O</span>
+            <button type="button" className="ghost xl" onClick={onOpenWord}>
+              打开已有 Word
+            </button>
           </div>
+          <p className="or browse-hint">浏览本机的 .doc、.docx，打开后可以直接编辑 · Ctrl+N 新建 · Ctrl+O 打开</p>
         </div>
       </header>
       <main className="home-main">
-        <section className="new-grid" aria-label="新建">
-          <button type="button" className="new-card" onClick={onNewWord}>
-            <IconDoc />
-            <span>
-              <strong>新建文字</strong>
-              <small>标题、段落、加粗和列表</small>
-            </span>
-          </button>
+        <section className="new-grid" aria-label="其他新建">
           <button type="button" className="new-card" onClick={onNewSheet}>
             <IconSheet />
             <span>
@@ -92,7 +88,7 @@ export function Home({
           </section>
         )}
         <footer>
-          <p>支持 .doc、.docx、.xlsx、.xls、.csv、.pptx 的基础编辑。不联网，不上传。</p>
+          <p>默认打开和编辑 .doc、.docx。也可以新建表格或演示。不联网，不上传。</p>
           <p>
             成都市一颗优雅草科技有限公司 · 官网{' '}
             <a href="https://www.youyacao.com" target="_blank" rel="noreferrer">

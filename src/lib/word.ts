@@ -100,30 +100,51 @@ async function docxXmlToHtml(buffer: ArrayBuffer): Promise<string> {
     }),
   }
   let html = ''
+  let opened = false
   try {
     html = (await convertDocx(buffer, withImages)).value
+    opened = true
   } catch {
-    html = (await convertDocx(buffer, undefined)).value
+    try {
+      html = (await convertDocx(buffer, undefined)).value
+      opened = true
+    } catch {
+      opened = false
+    }
   }
   const clean = sanitizeHtml(html || '')
-  return clean.trim() ? clean : '<p></p>'
+  if (opened && visibleText(clean)) return clean
+  const raw = await readDocxText(buffer).catch(() => '')
+  if (raw.trim()) return plainTextToHtml(raw)
+  if (opened) return clean.trim() ? clean : '<p></p>'
+  throw new Error('这个 Word 文件打不开，可能已损坏或已加密。')
+}
+
+function visibleText(html: string): string {
+  return html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+async function readDocxText(buffer: ArrayBuffer): Promise<string> {
+  const result = await convertDocx(buffer, undefined, true)
+  return result.value
 }
 
 async function convertDocx(
   buffer: ArrayBuffer,
   options: Parameters<typeof mammoth.convertToHtml>[1],
+  raw = false,
 ) {
   const attempts: Array<{ arrayBuffer?: ArrayBuffer; buffer?: unknown }> = [{ arrayBuffer: buffer }]
   const nodeBuffer = (globalThis as { Buffer?: { from(data: ArrayBuffer): unknown } }).Buffer
   if (nodeBuffer) attempts.push({ buffer: nodeBuffer.from(buffer) })
-  const convert = mammoth.convertToHtml as (
+  const convert = (raw ? mammoth.extractRawText : mammoth.convertToHtml) as (
     input: { arrayBuffer?: ArrayBuffer; buffer?: unknown },
     options?: Parameters<typeof mammoth.convertToHtml>[1],
-  ) => ReturnType<typeof mammoth.convertToHtml>
+  ) => Promise<{ value: string }>
   let last: unknown
   for (const input of attempts) {
     try {
-      return await convert(input, options)
+      return await convert(input, raw ? undefined : options)
     } catch (err) {
       last = err
     }

@@ -81,11 +81,17 @@ function fileResult(filePath, data) {
   }
 }
 
-ipcMain.handle('lito:open', async () => {
+ipcMain.handle('lito:open', async (_event, kind) => {
+  const filters =
+    kind === 'sheet'
+      ? [OPEN_FILTERS[2]]
+      : kind === 'slide'
+        ? [OPEN_FILTERS[3]]
+        : [OPEN_FILTERS[1]]
   const result = await dialog.showOpenDialog({
-    title: '打开文件',
+    title: kind === 'word' || !kind ? '打开 Word' : '打开文件',
     properties: ['openFile'],
-    filters: OPEN_FILTERS,
+    filters,
   })
   if (result.canceled || !result.filePaths[0]) return null
   return readPath(result.filePaths[0])

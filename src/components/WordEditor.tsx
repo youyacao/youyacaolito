@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ClipboardEvent, type MutableRefObject, type ReactNode } from 'react'
+import { memo, useCallback, useLayoutEffect, useRef, useState, type ClipboardEvent, type MutableRefObject, type ReactNode, type RefObject } from 'react'
 import type { EditorApi } from '../types'
 import { htmlToDocx, sanitizeHtml } from '../lib/word'
 
@@ -14,26 +14,21 @@ export function WordEditor({
   const rootRef = useRef<HTMLDivElement>(null)
   const [count, setCount] = useState(0)
 
-  const refreshCount = () => {
+  const refreshCount = useCallback(() => {
     const text = rootRef.current?.innerText ?? ''
     setCount(text.replace(/\s/g, '').length)
-  }
+  }, [])
 
-  useLayoutEffect(() => {
-    const el = rootRef.current
-    if (!el) return
-    el.innerHTML = initialHtml
+  const onSurfaceInput = useCallback(() => {
+    onDirty()
     refreshCount()
-  }, [initialHtml])
+  }, [onDirty, refreshCount])
 
   apiRef.current = {
     getBlob: (filename) => htmlToDocx(rootRef.current?.innerHTML || '<p></p>', filename),
   }
 
-  const mark = () => {
-    onDirty()
-    refreshCount()
-  }
+  const mark = onSurfaceInput
 
   const command = (name: string, value?: string) => {
     rootRef.current?.focus()
@@ -42,7 +37,7 @@ export function WordEditor({
     mark()
   }
 
-  const onPaste = (event: ClipboardEvent<HTMLDivElement>) => {
+  const onPaste = useCallback((event: ClipboardEvent<HTMLDivElement>) => {
     const file = event.clipboardData.files?.[0]
     if (file && file.type.startsWith('image/')) {
       event.preventDefault()
@@ -63,7 +58,7 @@ export function WordEditor({
       : text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')
     document.execCommand('insertHTML', false, safe)
     mark()
-  }
+  }, [mark])
 
   return (
     <div className="editor word-editor">
@@ -78,13 +73,13 @@ export function WordEditor({
           <u>U</u>
         </Tool>
         <span className="sep" />
-        <Tool label="标题" onClick={() => command('formatBlock', 'H1')}>
+        <Tool label="标题" onClick={() => command('formatBlock', '<h1>')}>
           标题
         </Tool>
-        <Tool label="小标题" onClick={() => command('formatBlock', 'H2')}>
+        <Tool label="小标题" onClick={() => command('formatBlock', '<h2>')}>
           小标题
         </Tool>
-        <Tool label="正文" onClick={() => command('formatBlock', 'P')}>
+        <Tool label="正文" onClick={() => command('formatBlock', '<p>')}>
           正文
         </Tool>
         <span className="sep" />
@@ -110,18 +105,7 @@ export function WordEditor({
         </Tool>
       </div>
       <div className="word-scroll">
-        <div
-          ref={rootRef}
-          className="page"
-          contentEditable
-          role="textbox"
-          aria-multiline="true"
-          aria-label="文档正文"
-          spellCheck
-          suppressContentEditableWarning
-          onInput={mark}
-          onPaste={onPaste}
-        />
+        <WordPage initialHtml={initialHtml} pageRef={rootRef} onInput={onSurfaceInput} onPaste={onPaste} onReady={refreshCount} />
       </div>
       <footer className="status">
         <span>{count} 字</span>
@@ -130,6 +114,43 @@ export function WordEditor({
     </div>
   )
 }
+
+const WordPage = memo(function WordPage({
+  initialHtml,
+  pageRef,
+  onInput,
+  onPaste,
+  onReady,
+}: {
+  initialHtml: string
+  pageRef: RefObject<HTMLDivElement | null>
+  onInput: () => void
+  onPaste: (event: ClipboardEvent<HTMLDivElement>) => void
+  onReady: () => void
+}) {
+  useLayoutEffect(() => {
+    const el = pageRef.current
+    if (!el) return
+    el.innerHTML = initialHtml
+    el.focus()
+    onReady()
+  }, [initialHtml, onReady, pageRef])
+
+  return (
+    <div
+      ref={pageRef}
+      className="page"
+      contentEditable
+      role="textbox"
+      aria-multiline="true"
+      aria-label="文档正文"
+      spellCheck
+      suppressContentEditableWarning
+      onInput={onInput}
+      onPaste={onPaste}
+    />
+  )
+})
 
 function Tool({
   label,

@@ -5,7 +5,7 @@ export const KIND_META: Record<
   { label: string; ext: string; mime: string; description: string }
 > = {
   word: {
-    label: '文字',
+    label: 'Word',
     ext: '.docx',
     mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     description: 'Word 文档',

@@ -34,9 +34,118 @@
   !insertmacro litoRemoveContextMenu
 !macroend
 
+!macro customPageAfterChangeDir
+  Var LitoDirEdit
+
+  Function litoNormalizeDir
+    ${If} $INSTDIR == ""
+      Return
+    ${EndIf}
+
+    StrLen $1 $INSTDIR
+    ${If} $1 > 3
+      StrCpy $2 $INSTDIR 1 -1
+      ${If} $2 == "\"
+        IntOp $1 $1 - 1
+        StrCpy $INSTDIR $INSTDIR $1
+      ${EndIf}
+    ${EndIf}
+
+    StrLen $1 $INSTDIR
+    ${If} $1 >= 13
+      IntOp $2 $1 - 12
+      StrCpy $3 $INSTDIR 12 $2
+      System::Call 'kernel32::lstrcmpiW(t r3, t "youyacaolito") i.r5'
+      ${If} $5 == 0
+        IntOp $4 $2 - 1
+        StrCpy $6 $INSTDIR 1 $4
+        ${If} $6 == "\"
+          Return
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+
+    StrCpy $2 $INSTDIR 1 -1
+    ${If} $2 == "\"
+      StrCpy $INSTDIR "$INSTDIRyouyacaolito"
+    ${Else}
+      StrCpy $INSTDIR "$INSTDIR\youyacaolito"
+    ${EndIf}
+  FunctionEnd
+
+  Function litoDirCreate
+    ${if} ${isUpdated}
+      Abort
+    ${endif}
+    Call litoNormalizeDir
+
+    nsDialogs::Create 1018
+    Pop $0
+    ${If} $0 == error
+      Abort
+    ${EndIf}
+
+    ${NSD_CreateLabel} 0 0 100% 28u "选择安装位置。浏览之后，会在所选路径下自动使用 youyacaolito 文件夹，不会直接装进根目录。"
+    Pop $0
+
+    ${NSD_CreateText} 0 36u 74% 14u ""
+    Pop $LitoDirEdit
+    ${NSD_SetText} $LitoDirEdit $INSTDIR
+
+    ${NSD_CreateButton} 76% 36u 24% 14u "浏览..."
+    Pop $0
+    ${NSD_OnClick} $0 litoDirBrowse
+
+    GetDlgItem $0 $HWNDPARENT 1
+    SendMessage $0 ${WM_SETTEXT} 0 "STR:安装"
+
+    nsDialogs::Show
+  FunctionEnd
+
+  Function litoDirBrowse
+    ${NSD_GetText} $LitoDirEdit $0
+    StrLen $1 $0
+    ${If} $1 >= 13
+      IntOp $2 $1 - 12
+      StrCpy $3 $0 12 $2
+      System::Call 'kernel32::lstrcmpiW(t r3, t "youyacaolito") i.r5'
+      ${If} $5 == 0
+        IntOp $4 $2 - 1
+        StrCpy $6 $0 1 $4
+        ${If} $6 == "\"
+          StrCpy $0 $0 $2
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    nsDialogs::SelectFolderDialog "选择文件夹" "$0"
+    Pop $0
+    ${If} $0 == "error"
+    ${OrIf} $0 == ""
+      Return
+    ${EndIf}
+    StrCpy $INSTDIR $0
+    Call litoNormalizeDir
+    ${NSD_SetText} $LitoDirEdit $INSTDIR
+  FunctionEnd
+
+  Function litoDirLeave
+    ${NSD_GetText} $LitoDirEdit $INSTDIR
+    Call litoNormalizeDir
+    ${NSD_SetText} $LitoDirEdit $INSTDIR
+    ClearErrors
+    CreateDirectory "$INSTDIR"
+    ${If} ${Errors}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "这个位置无法创建 youyacaolito 文件夹，请另选一个目录。"
+      Abort
+    ${EndIf}
+  FunctionEnd
+
+  Page custom litoDirCreate litoDirLeave "选择安装位置"
+!macroend
+
 !macro customWelcomePage
   !define MUI_WELCOMEPAGE_TITLE "安装说明"
-  !define MUI_WELCOMEPAGE_TEXT "成都市一颗优雅草科技有限公司$\r$\n$\r$\n官网：www.youyacao.com$\r$\n优雅草软件大全：www.youyacao.cn$\r$\n$\r$\n本向导将安装优雅草 Lito。$\r$\n安装后可以打开和编辑本机的 Word、Excel、PPT 文件。$\r$\n.doc、.docx 使用 Word 图标，表格使用 Excel 图标，幻灯片使用 PPT 图标。$\r$\n$\r$\n安装完成时可以选择是否关联这些格式、是否创建右键快捷方式和桌面快捷方式，默认都会勾选。"
+  !define MUI_WELCOMEPAGE_TEXT "成都市一颗优雅草科技有限公司$\r$\n$\r$\n官网：www.youyacao.com$\r$\n优雅草软件大全：www.youyacao.cn$\r$\n$\r$\n本向导将安装优雅草 Lito。$\r$\n选择安装位置并浏览本地路径后，会自动在该路径下创建 youyacaolito 文件夹。$\r$\n安装后可以打开和编辑本机的 Word、Excel、PPT 文件。$\r$\n.doc、.docx 使用 Word 图标，表格使用 Excel 图标，幻灯片使用 PPT 图标。$\r$\n$\r$\n安装完成时可以选择是否关联这些格式、是否创建右键快捷方式和桌面快捷方式，默认都会勾选。"
   !insertmacro MUI_PAGE_WELCOME
 !macroend
 

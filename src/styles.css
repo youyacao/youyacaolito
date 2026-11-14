@@ -31,10 +31,13 @@ button:disabled { cursor: default; opacity: 0.45; }
 .eyebrow { font-size: 13px; letter-spacing: 0.08em; opacity: 0.78; }
 .lede { margin: 22px 0 8px; font-size: 22px; }
 .desc { margin: 0; max-width: 38em; line-height: 1.6; color: #efe6d4; }
-.hero-actions { display: flex; align-items: center; gap: 16px; margin-top: 28px; }
+.hero-actions { display: flex; align-items: center; gap: 16px; margin-top: 28px; flex-wrap: wrap; }
 .or { color: #d9cbb6; font-size: 14px; }
+.browse-hint { margin: 14px 0 0; }
+.ghost.xl { min-height: 44px; padding: 10px 22px; background: transparent; color: var(--cream); border-color: rgba(247, 241, 228, 0.5); }
+.ghost.xl:hover { background: rgba(247, 241, 228, 0.12); }
 .home-main { max-width: 920px; margin: 0 auto; padding: 28px 28px 40px; width: 100%; }
-.new-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.new-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .new-card {
   display: flex; gap: 12px; align-items: center; text-align: left;
   background: var(--paper-2); border: 1px solid var(--line); border-radius: 16px; padding: 16px;

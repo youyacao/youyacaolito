@@ -6,22 +6,34 @@ import { TopBar } from './components/TopBar'
 import { WordEditor } from './components/WordEditor'
 import { forgetDesktop, listDesktopRecent, rememberDesktop } from './lib/desktop'
 import { createSheet, createSlide, createWord, openArrayBuffer } from './lib/files'
-import { KIND_META, ensureExt } from './lib/kind'
+import { KIND_META, ensureExt, type Kind } from './lib/kind'
 import { fileFromRecent, forget, listRecent, remember, type RecentItem } from './lib/recent'
 import { isAbort, saveBlob } from './lib/save'
 import type { EditorApi, OpenDoc } from './types'
 
-const OPEN_TYPES = [
-  {
-    description: '办公文件',
+const PICK_TYPES: Record<Kind, { description: string; accept: Record<string, string[]>; acceptAttr: string }> = {
+  word: {
+    description: 'Word 文档',
     accept: {
-      [KIND_META.word.mime]: [KIND_META.word.ext],
+      [KIND_META.word.mime]: ['.docx'],
+      'application/msword': ['.doc'],
+    },
+    acceptAttr: '.doc,.docx',
+  },
+  sheet: {
+    description: 'Excel 表格',
+    accept: {
       [KIND_META.sheet.mime]: ['.xlsx', '.xls'],
       'text/csv': ['.csv'],
-      [KIND_META.slide.mime]: [KIND_META.slide.ext],
     },
+    acceptAttr: '.xlsx,.xls,.csv',
   },
-]
+  slide: {
+    description: 'PowerPoint 演示文稿',
+    accept: { [KIND_META.slide.mime]: ['.pptx', '.ppt'] },
+    acceptAttr: '.pptx,.ppt',
+  },
+}
 
 export function App() {
   const [doc, setDoc] = useState<OpenDoc | null>(null)
@@ -94,6 +106,9 @@ export function App() {
       if (key === 'o') {
         event.preventDefault()
         openRef.current()
+      } else if (key === 'n' && !docRef.current) {
+        event.preventDefault()
+        confirmIfDirty(() => setDoc(createWord()))
       } else if (key === 's' && docRef.current) {
         event.preventDefault()
         saveRef.current(event.shiftKey)
@@ -144,11 +159,11 @@ export function App() {
     }
   }
 
-  async function pickOpen() {
+  async function pickOpen(kind: Kind = 'word') {
     if (busyRef.current) return
     if (window.litoDesktop) {
       try {
-        const picked = await window.litoDesktop.pickOpen()
+        const picked = await window.litoDesktop.pickOpen(kind)
         if (!picked) return
         const file = new File([picked.bytes], picked.name)
         confirmIfDirty(() => {
@@ -159,9 +174,13 @@ export function App() {
       }
       return
     }
+    const spec = PICK_TYPES[kind]
     if (window.showOpenFilePicker) {
       try {
-        const [handle] = await window.showOpenFilePicker({ multiple: false, types: OPEN_TYPES })
+        const [handle] = await window.showOpenFilePicker({
+          multiple: false,
+          types: [{ description: spec.description, accept: spec.accept }],
+        })
         if (!handle) return
         const file = await handle.getFile()
         confirmIfDirty(() => {
@@ -172,7 +191,10 @@ export function App() {
       }
       return
     }
-    inputRef.current?.click()
+    if (inputRef.current) {
+      inputRef.current.accept = spec.acceptAttr
+      inputRef.current.click()
+    }
   }
 
   async function save(forcePicker: boolean) {
@@ -326,8 +348,8 @@ export function App() {
           dragging={dragging}
           recents={recents}
           canRemember={canRemember}
-          onOpen={() => {
-            void pickOpen()
+          onOpenWord={() => {
+            void pickOpen('word')
           }}
           onNewWord={() => confirmIfDirty(() => setDoc(createWord()))}
           onNewSheet={() => confirmIfDirty(() => setDoc(createSheet()))}
@@ -360,7 +382,7 @@ export function App() {
         ref={inputRef}
         className="file-input"
         type="file"
-        accept=".doc,.docx,.xlsx,.xls,.csv,.ppt,.pptx"
+        accept=".doc,.docx"
         onChange={(event) => {
           const file = event.target.files?.[0]
           event.target.value = ''
