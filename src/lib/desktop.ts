@@ -10,7 +10,7 @@ export type DesktopFile = {
 }
 
 export type LitoDesktop = {
-  pickOpen: (kind?: Kind) => Promise<DesktopFile | null>
+  pickOpen: (kind?: Kind | 'all') => Promise<DesktopFile | null>
   readFile: (path: string) => Promise<DesktopFile | null>
   saveFile: (opts: {
     bytes: ArrayBuffer

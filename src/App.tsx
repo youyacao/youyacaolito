@@ -11,7 +11,18 @@ import { fileFromRecent, forget, listRecent, remember, type RecentItem } from '.
 import { isAbort, saveBlob } from './lib/save'
 import type { EditorApi, OpenDoc } from './types'
 
-const PICK_TYPES: Record<Kind, { description: string; accept: Record<string, string[]>; acceptAttr: string }> = {
+const PICK_TYPES: Record<Kind | 'all', { description: string; accept: Record<string, string[]>; acceptAttr: string }> = {
+  all: {
+    description: '办公文件',
+    accept: {
+      [KIND_META.word.mime]: ['.docx', '.doc'],
+      'application/msword': ['.doc'],
+      [KIND_META.sheet.mime]: ['.xlsx', '.xls'],
+      'text/csv': ['.csv'],
+      [KIND_META.slide.mime]: ['.pptx', '.ppt'],
+    },
+    acceptAttr: '.doc,.docx,.xlsx,.xls,.csv,.ppt,.pptx',
+  },
   word: {
     description: 'Word 文档',
     accept: {
@@ -159,7 +170,7 @@ export function App() {
     }
   }
 
-  async function pickOpen(kind: Kind = 'word') {
+  async function pickOpen(kind: Kind | 'all' = 'all') {
     if (busyRef.current) return
     if (window.litoDesktop) {
       try {
@@ -351,6 +362,12 @@ export function App() {
           onOpenWord={() => {
             void pickOpen('word')
           }}
+          onOpenSheet={() => {
+            void pickOpen('sheet')
+          }}
+          onOpenSlide={() => {
+            void pickOpen('slide')
+          }}
           onNewWord={() => confirmIfDirty(() => setDoc(createWord()))}
           onNewSheet={() => confirmIfDirty(() => setDoc(createSheet()))}
           onNewSlide={() =>
@@ -382,7 +399,7 @@ export function App() {
         ref={inputRef}
         className="file-input"
         type="file"
-        accept=".doc,.docx"
+        accept=".doc,.docx,.xlsx,.xls,.csv,.ppt,.pptx"
         onChange={(event) => {
           const file = event.target.files?.[0]
           event.target.value = ''

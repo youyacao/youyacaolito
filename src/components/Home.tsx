@@ -1,12 +1,16 @@
+import type { ReactNode } from 'react'
+import logo from '../img/youyacao-logo.png'
 import { KIND_META } from '../lib/kind'
 import type { RecentItem } from '../lib/recent'
-import { IconSheet, IconSlide, Leaf } from './icons'
+import { IconDoc, IconSheet, IconSlide } from './icons'
 
 export function Home({
   dragging,
   recents,
   canRemember,
   onOpenWord,
+  onOpenSheet,
+  onOpenSlide,
   onNewWord,
   onNewSheet,
   onNewSlide,
@@ -17,6 +21,8 @@ export function Home({
   recents: RecentItem[]
   canRemember: boolean
   onOpenWord: () => void
+  onOpenSheet: () => void
+  onOpenSlide: () => void
   onNewWord: () => void
   onNewSheet: () => void
   onNewSlide: () => void
@@ -25,44 +31,42 @@ export function Home({
 }) {
   return (
     <div className={dragging ? 'home dragging' : 'home'}>
-      <header className="hero">
-        <div className="hero-inner">
-          <div className="brand-lockup">
-            <Leaf size={42} />
-            <div>
-              <div className="eyebrow">优雅草科技</div>
-              <h1>优雅草 Lito</h1>
-            </div>
-          </div>
-          <p className="lede">Word</p>
-          <p className="desc">打开和编辑本机的 Word 文档。没有云，没有账号，文件只留在这台电脑上。</p>
-          <div className="hero-actions">
-            <button type="button" className="primary xl" onClick={onNewWord}>
-              新建空白 Word
-            </button>
-            <button type="button" className="ghost xl" onClick={onOpenWord}>
-              打开已有 Word
-            </button>
-          </div>
-          <p className="or browse-hint">浏览本机的 .doc、.docx，打开后可以直接编辑 · Ctrl+N 新建 · Ctrl+O 打开</p>
+      <header className="brand">
+        <img className="brand-logo" src={logo} alt="一颗优雅草 YI KE YOU YA CAO" />
+        <div>
+          <h1>优雅草 Lito</h1>
+          <p className="brand-co">成都市一颗优雅草科技有限公司</p>
         </div>
       </header>
+      <section className="intro">
+        <p>
+          优雅草 Lito 非常轻量，而且免费。做它是为了方便我们优雅草团队自己的同事，也方便其他人：在这台电脑上打开和编辑
+          Word、Excel、PPT。没有云，没有账号，文件不会上传。
+        </p>
+      </section>
       <main className="home-main">
-        <section className="new-grid" aria-label="其他新建">
-          <button type="button" className="new-card" onClick={onNewSheet}>
-            <IconSheet />
-            <span>
-              <strong>新建表格</strong>
-              <small>单元格、多表和基础公式</small>
-            </span>
-          </button>
-          <button type="button" className="new-card" onClick={onNewSlide}>
-            <IconSlide />
-            <span>
-              <strong>新建演示</strong>
-              <small>按页面改文字，版式留着</small>
-            </span>
-          </button>
+        <section className="kind-grid" aria-label="新建或打开">
+          <KindCard
+            icon={<IconDoc />}
+            title="Word"
+            detail=".doc、.docx"
+            onNew={onNewWord}
+            onOpen={onOpenWord}
+          />
+          <KindCard
+            icon={<IconSheet />}
+            title="Excel"
+            detail=".xlsx、.xls、.csv"
+            onNew={onNewSheet}
+            onOpen={onOpenSheet}
+          />
+          <KindCard
+            icon={<IconSlide />}
+            title="PPT"
+            detail=".pptx、.ppt"
+            onNew={onNewSlide}
+            onOpen={onOpenSlide}
+          />
         </section>
         {canRemember && (
           <section className="recent">
@@ -88,9 +92,9 @@ export function Home({
           </section>
         )}
         <footer>
-          <p>默认打开和编辑 .doc、.docx。也可以新建表格或演示。不联网，不上传。</p>
+          <p>三种格式都可以新建空白，或浏览本机打开已有文件。不联网，不上传。</p>
           <p>
-            成都市一颗优雅草科技有限公司 · 官网{' '}
+            官网{' '}
             <a href="https://www.youyacao.com" target="_blank" rel="noreferrer">
               www.youyacao.com
             </a>
@@ -102,6 +106,38 @@ export function Home({
         </footer>
       </main>
     </div>
+  )
+}
+
+function KindCard({
+  icon,
+  title,
+  detail,
+  onNew,
+  onOpen,
+}: {
+  icon: ReactNode
+  title: string
+  detail: string
+  onNew: () => void
+  onOpen: () => void
+}) {
+  return (
+    <article className="kind-card">
+      {icon}
+      <div>
+        <h2>{title}</h2>
+        <p>{detail}</p>
+      </div>
+      <div className="kind-actions">
+        <button type="button" className="primary" onClick={onNew}>
+          新建空白
+        </button>
+        <button type="button" className="ghost" onClick={onOpen}>
+          打开已有
+        </button>
+      </div>
+    </article>
   )
 }
 
