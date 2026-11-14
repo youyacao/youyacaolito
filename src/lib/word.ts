@@ -94,6 +94,7 @@ function escapeHtml(text: string): string {
 
 async function docxXmlToHtml(buffer: ArrayBuffer): Promise<string> {
   const withImages = {
+    ...layoutOptions(),
     convertImage: mammoth.images.imgElement(async (image) => {
       const data = await image.readAsBase64String()
       return { src: `data:${image.contentType};base64,${data}` }
@@ -106,7 +107,7 @@ async function docxXmlToHtml(buffer: ArrayBuffer): Promise<string> {
     opened = true
   } catch {
     try {
-      html = (await convertDocx(buffer, undefined)).value
+      html = (await convertDocx(buffer, layoutOptions())).value
       opened = true
     } catch {
       opened = false
@@ -127,6 +128,166 @@ function visibleText(html: string): string {
 async function readDocxText(buffer: ArrayBuffer): Promise<string> {
   const result = await convertDocx(buffer, undefined, true)
   return result.value
+}
+
+const LAYOUT_HEADINGS: Array<[string, string]> = [
+  ['Heading 1', 'h1'],
+  ['Heading 2', 'h2'],
+  ['Heading 3', 'h3'],
+  ['Heading 4', 'h4'],
+  ['Heading 5', 'h5'],
+  ['Heading 6', 'h6'],
+  ['heading 1', 'h1'],
+  ['heading 2', 'h2'],
+  ['heading 3', 'h3'],
+  ['heading 4', 'h4'],
+  ['heading 5', 'h5'],
+  ['heading 6', 'h6'],
+  ['Heading1', 'h1'],
+  ['Heading2', 'h2'],
+  ['Heading3', 'h3'],
+  ['标题 1', 'h1'],
+  ['标题 2', 'h2'],
+  ['标题 3', 'h3'],
+  ['标题 4', 'h4'],
+  ['标题1', 'h1'],
+  ['标题2', 'h2'],
+  ['标题3', 'h3'],
+  ['标题4', 'h4'],
+  ['标题', 'h1'],
+  ['Title', 'h1'],
+  ['Subtitle', 'h2'],
+  ['副标题', 'h2'],
+  ['Quote', 'blockquote'],
+  ['Intense Quote', 'blockquote'],
+  ['引用', 'blockquote'],
+  ['Normal', 'p'],
+  ['Body', 'p'],
+  ['正文', 'p'],
+]
+
+const STYLE_IDS: Record<string, string> = {
+  Heading1: 'Heading 1',
+  Heading2: 'Heading 2',
+  Heading3: 'Heading 3',
+  Heading4: 'Heading 4',
+  Heading5: 'Heading 5',
+  Heading6: 'Heading 6',
+  Title: 'Title',
+  Subtitle: 'Subtitle',
+}
+
+type LayoutNode = {
+  type?: string
+  styleId?: string | null
+  styleName?: string | null
+  alignment?: string | null
+  numbering?: unknown
+  fontSize?: number | null
+  indent?: { start?: string | null; firstLine?: string | null }
+}
+
+function layoutOptions() {
+  return {
+    styleMap: layoutStyleMap(),
+    transformDocument: layoutDocument,
+    ignoreEmptyParagraphs: false,
+  }
+}
+
+function layoutStyleMap(): string[] {
+  const rules: string[] = []
+  const aligns = ['center', 'right', 'justify']
+  for (const [name, tag] of LAYOUT_HEADINGS) {
+    rules.push(`p[style-name='${name}'] => ${tag}:fresh`)
+    for (const align of aligns) {
+      rules.push(layoutRule(name, tag, align, 0, false))
+      rules.push(layoutRule(name, tag, align, 0, true))
+      for (let level = 1; level <= 8; level++) {
+        rules.push(layoutRule(name, tag, align, level, false))
+        rules.push(layoutRule(name, tag, align, level, true))
+      }
+    }
+    rules.push(layoutRule(name, tag, '', 0, true))
+    for (let level = 1; level <= 8; level++) {
+      rules.push(layoutRule(name, tag, '', level, false))
+      rules.push(layoutRule(name, tag, '', level, true))
+    }
+  }
+  for (let half = 16; half <= 144; half++) {
+    const pt = half / 2
+    rules.push(`r[style-name='Sz${String(pt).replace('.', '_')}'] => span[style='font-size: ${pt}pt']`)
+  }
+  const highlights: Record<string, string> = {
+    yellow: '#fff3a3',
+    green: '#b7efc5',
+    cyan: '#b8f2ef',
+    magenta: '#f6c1e0',
+    blue: '#c5dcff',
+    red: '#ffc9c9',
+    darkYellow: '#ffe08a',
+    lightGray: '#ececec',
+  }
+  for (const [name, color] of Object.entries(highlights)) {
+    rules.push(`highlight[color='${name}'] => span[style='background: ${color}']`)
+  }
+  return rules
+}
+
+function layoutRule(name: string, tag: string, align: string, indent: number, first: boolean): string {
+  const styleName = decorateName(name, align, indent, first)
+  const css = [
+    align === 'center' || align === 'right' || align === 'justify' ? `text-align: ${align}` : '',
+    indent ? `margin-left: ${indent * 24}px` : '',
+    first ? 'text-indent: 2em' : '',
+  ]
+    .filter(Boolean)
+    .join('; ')
+  return `p[style-name='${styleName}'] => ${tag}[style='${css}']:fresh`
+}
+
+const mammothLayout = mammoth as typeof mammoth & {
+  transforms: {
+    run: (fn: (run: LayoutNode) => LayoutNode) => (doc: LayoutNode) => LayoutNode
+    paragraph: (fn: (paragraph: LayoutNode) => LayoutNode) => (doc: LayoutNode) => LayoutNode
+  }
+}
+
+function layoutDocument(document: LayoutNode): LayoutNode {
+  const withRuns = mammothLayout.transforms.run((run: LayoutNode) => {
+    if (!run.fontSize || run.styleName) return run
+    const pt = Math.round(run.fontSize * 2) / 2
+    return { ...run, styleName: `Sz${String(pt).replace('.', '_')}` }
+  })(document)
+  return mammothLayout.transforms.paragraph((paragraph: LayoutNode) => {
+    if (paragraph.numbering) return paragraph
+    const align = alignToken(paragraph.alignment)
+    const indent = indentLevel(paragraph.indent?.start)
+    const first = Boolean(paragraph.indent?.firstLine && Number(paragraph.indent.firstLine) >= 200)
+    if (!align && !indent && !first) return paragraph
+    const name = paragraph.styleName || STYLE_IDS[paragraph.styleId || ''] || 'Normal'
+    return { ...paragraph, styleName: decorateName(name, align, indent, first) }
+  })(withRuns)
+}
+
+function decorateName(name: string, align: string, indent: number, first: boolean): string {
+  let next = name
+  if (align) next += `@@${align}`
+  if (indent) next += `@@i${indent}`
+  if (first) next += '@@f'
+  return next
+}
+
+function alignToken(value?: string | null): string {
+  if (value === 'center' || value === 'right') return value
+  if (value === 'both' || value === 'distribute' || value === 'justify') return 'justify'
+  return ''
+}
+
+function indentLevel(value?: string | null): number {
+  const twips = Number(value)
+  if (!Number.isFinite(twips) || twips < 200) return 0
+  return Math.min(8, Math.max(1, Math.round(twips / 420)))
 }
 
 async function convertDocx(

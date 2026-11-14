@@ -1,3 +1,4 @@
+import { AlignmentType, Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
 import { docxToHtml, htmlToDocx, wordFileToHtml } from './word'
@@ -32,6 +33,32 @@ describe('word documents', () => {
     const bytes = new Uint8Array(512)
     bytes.set([0xd0, 0xcf, 0x11, 0xe0], 0)
     await expect(wordFileToHtml(bytes.buffer)).rejects.toThrow('打不开')
+  })
+
+  it('keeps heading, alignment and font size from a word file', async () => {
+    const doc = new Document({
+      sections: [
+        {
+          children: [
+            new Paragraph({
+              heading: HeadingLevel.HEADING_1,
+              alignment: AlignmentType.CENTER,
+              children: [new TextRun({ text: '居中标题', size: 44 })],
+            }),
+            new Paragraph({
+              alignment: AlignmentType.RIGHT,
+              children: [new TextRun('靠右正文')],
+            }),
+          ],
+        },
+      ],
+    })
+    const html = await wordFileToHtml(await (await Packer.toBlob(doc)).arrayBuffer())
+    expect(html).toContain('居中标题')
+    expect(html).toContain('靠右正文')
+    expect(html).toMatch(/<h1[^>]*text-align:\s*center/)
+    expect(html).toMatch(/text-align:\s*right/)
+    expect(html).toMatch(/font-size:\s*22pt/)
   })
 
   it('reads a document it wrote', async () => {

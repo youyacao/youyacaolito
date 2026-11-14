@@ -338,7 +338,14 @@ export function App() {
             }}
           />
           {doc.kind === 'word' && (
-            <WordEditor key={doc.id} initialHtml={doc.wordHtml ?? '<p><br></p>'} apiRef={apiRef} onDirty={markDirty} />
+            <WordEditor
+              key={doc.id}
+              name={doc.name}
+              initialHtml={doc.wordHtml ?? '<p><br></p>'}
+              apiRef={apiRef}
+              onDirty={markDirty}
+              onError={setError}
+            />
           )}
           {doc.kind === 'sheet' && (
             <SheetEditor key={doc.id} initial={doc.sheets ?? []} apiRef={apiRef} onDirty={markDirty} />

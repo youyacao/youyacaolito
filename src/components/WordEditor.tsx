@@ -1,18 +1,25 @@
 import { memo, useCallback, useLayoutEffect, useRef, useState, type ClipboardEvent, type MutableRefObject, type ReactNode, type RefObject } from 'react'
+import { downloadBlob } from '../lib/download'
+import { pageToPdf, pageToPng } from '../lib/word-export'
 import type { EditorApi } from '../types'
 import { htmlToDocx, sanitizeHtml } from '../lib/word'
 
 export function WordEditor({
+  name,
   initialHtml,
   apiRef,
   onDirty,
+  onError,
 }: {
+  name: string
   initialHtml: string
   apiRef: MutableRefObject<EditorApi>
   onDirty: () => void
+  onError: (message: string) => void
 }) {
   const rootRef = useRef<HTMLDivElement>(null)
   const [count, setCount] = useState(0)
+  const [exporting, setExporting] = useState<'png' | 'pdf' | null>(null)
 
   const refreshCount = useCallback(() => {
     const text = rootRef.current?.innerText ?? ''
@@ -29,6 +36,21 @@ export function WordEditor({
   }
 
   const mark = onSurfaceInput
+
+  const exportPage = async (kind: 'png' | 'pdf') => {
+    const page = rootRef.current
+    if (!page || exporting) return
+    setExporting(kind)
+    try {
+      const blob = kind === 'png' ? await pageToPng(page) : await pageToPdf(page)
+      const base = name.replace(/\.(docx|doc)$/i, '') || '文档'
+      downloadBlob(blob, `${base}.${kind}`)
+    } catch (err) {
+      onError(err instanceof Error && err.message ? err.message : '导出没有完成，请再试一次。')
+    } finally {
+      setExporting(null)
+    }
+  }
 
   const command = (name: string, value?: string) => {
     rootRef.current?.focus()
@@ -99,6 +121,13 @@ export function WordEditor({
         <Tool label="重做" onClick={() => command('redo')}>
           重做
         </Tool>
+        <span className="sep" />
+        <Tool label="导出 PNG" onClick={() => void exportPage('png')}>
+          {exporting === 'png' ? '导出中…' : '导出 PNG'}
+        </Tool>
+        <Tool label="导出 PDF" onClick={() => void exportPage('pdf')}>
+          {exporting === 'pdf' ? '导出中…' : '导出 PDF'}
+        </Tool>
         <span className="grow" />
         <Tool label="打印" onClick={() => window.print()}>
           打印
@@ -109,7 +138,7 @@ export function WordEditor({
       </div>
       <footer className="status">
         <span>{count} 字</span>
-        <span>保存会保留标题、段落、加粗、列表和表格</span>
+        <span>标题、对齐和字号会按原文显示，也可以导出 PNG 或 PDF</span>
       </footer>
     </div>
   )
