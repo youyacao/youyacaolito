@@ -18,6 +18,8 @@
   "dependencies": {
     "buffer": "^5.7.1",
     "docx": "^9.5.1",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.2.1",
     "jszip": "^3.10.1",
     "mammoth": "^1.9.1",
     "pptxgenjs": "^3.12.0",
