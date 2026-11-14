@@ -8,7 +8,8 @@ export type RecentItem = {
   name: string
   kind: Kind
   openedAt: number
-  handle: FileSystemFileHandle
+  handle?: FileSystemFileHandle
+  path?: string
 }
 
 export async function listRecent(): Promise<RecentItem[]> {
@@ -23,7 +24,7 @@ export async function remember(handle: FileSystemFileHandle, kind: Kind) {
   let id: string = crypto.randomUUID()
   for (const item of items) {
     try {
-      if (await item.handle.isSameEntry(handle)) {
+      if (item.handle && (await item.handle.isSameEntry(handle))) {
         id = item.id
         break
       }
@@ -47,6 +48,7 @@ export async function forget(id: string) {
 }
 
 export async function fileFromRecent(item: RecentItem): Promise<File | null> {
+  if (!item.handle) return null
   if (item.handle.requestPermission) {
     const permission = await item.handle.requestPermission({ mode: 'read' })
     if (permission !== 'granted') return null

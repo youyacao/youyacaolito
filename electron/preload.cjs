@@ -1,0 +1,26 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron')
+
+function toArrayBuffer(data) {
+  if (data instanceof ArrayBuffer) return data
+  const view = ArrayBuffer.isView(data) ? data : new Uint8Array(data)
+  return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength)
+}
+
+contextBridge.exposeInMainWorld('litoDesktop', {
+  pickOpen: async () => {
+    const file = await ipcRenderer.invoke('lito:open')
+    return file ? { name: file.name, path: file.path, bytes: toArrayBuffer(file.bytes) } : null
+  },
+  readFile: async (filePath) => {
+    const file = await ipcRenderer.invoke('lito:read', filePath)
+    return file ? { name: file.name, path: file.path, bytes: toArrayBuffer(file.bytes) } : null
+  },
+  saveFile: (opts) => ipcRenderer.invoke('lito:save', opts),
+  pathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file) || ''
+    } catch {
+      return ''
+    }
+  },
+})

@@ -4,8 +4,9 @@ import { PptEditor } from './components/PptEditor'
 import { SheetEditor } from './components/SheetEditor'
 import { TopBar } from './components/TopBar'
 import { WordEditor } from './components/WordEditor'
+import { forgetDesktop, listDesktopRecent, rememberDesktop } from './lib/desktop'
 import { createSheet, createSlide, createWord, openArrayBuffer } from './lib/files'
-import { KIND_META } from './lib/kind'
+import { KIND_META, ensureExt } from './lib/kind'
 import { fileFromRecent, forget, listRecent, remember, type RecentItem } from './lib/recent'
 import { isAbort, saveBlob } from './lib/save'
 import type { EditorApi, OpenDoc } from './types'
@@ -30,7 +31,9 @@ export function App() {
   const [leave, setLeave] = useState<(() => void) | null>(null)
   const [dragging, setDragging] = useState(false)
   const [recents, setRecents] = useState<RecentItem[]>([])
-  const [canRemember, setCanRemember] = useState(() => typeof window.showOpenFilePicker === 'function')
+  const [canRemember, setCanRemember] = useState(
+    () => typeof window.litoDesktop !== 'undefined' || typeof window.showOpenFilePicker === 'function',
+  )
   const apiRef = useRef<EditorApi>({ getBlob: async () => new Blob() })
   const docRef = useRef(doc)
   const busyRef = useRef(busy)
@@ -43,6 +46,11 @@ export function App() {
   busyRef.current = busy
 
   const refreshRecents = useCallback(() => {
+    if (window.litoDesktop) {
+      setCanRemember(true)
+      setRecents(listDesktopRecent())
+      return
+    }
     if (!window.showOpenFilePicker) return
     listRecent().then(setRecents).catch(() => setCanRemember(false))
   }, [])
@@ -94,13 +102,17 @@ export function App() {
     setLeave(() => action)
   }
 
-  async function openFile(file: File, handle?: FileSystemFileHandle) {
+  async function openFile(file: File, source?: { handle?: FileSystemFileHandle; desktopPath?: string }) {
     setBusy('正在打开…')
     try {
-      const next = await openArrayBuffer(file.name, await file.arrayBuffer(), handle)
+      const next = await openArrayBuffer(file.name, await file.arrayBuffer(), source?.handle)
+      if (source?.desktopPath) next.desktopPath = source.desktopPath
       setDoc(next)
-      if (handle) {
-        await remember(handle, next.kind).catch(() => {})
+      if (source?.handle) {
+        await remember(source.handle, next.kind).catch(() => {})
+        refreshRecents()
+      } else if (source?.desktopPath) {
+        rememberDesktop(source.desktopPath, file.name, next.kind)
         refreshRecents()
       }
     } catch (err) {
@@ -112,13 +124,26 @@ export function App() {
 
   async function pickOpen() {
     if (busyRef.current) return
+    if (window.litoDesktop) {
+      try {
+        const picked = await window.litoDesktop.pickOpen()
+        if (!picked) return
+        const file = new File([picked.bytes], picked.name)
+        confirmIfDirty(() => {
+          void openFile(file, { desktopPath: picked.path })
+        })
+      } catch (err) {
+        setError(messageOf(err))
+      }
+      return
+    }
     if (window.showOpenFilePicker) {
       try {
         const [handle] = await window.showOpenFilePicker({ multiple: false, types: OPEN_TYPES })
         if (!handle) return
         const file = await handle.getFile()
         confirmIfDirty(() => {
-          void openFile(file, handle)
+          void openFile(file, { handle })
         })
       } catch (err) {
         if (!isAbort(err)) setError(messageOf(err))
@@ -134,6 +159,24 @@ export function App() {
     setBusy('正在保存…')
     try {
       const blob = await apiRef.current.getBlob(current.name)
+      if (window.litoDesktop) {
+        const ext = KIND_META[current.kind].ext
+        const saved = await window.litoDesktop.saveFile({
+          bytes: await blob.arrayBuffer(),
+          name: ensureExt(current.name, ext),
+          path: current.desktopPath,
+          forcePicker,
+          ext,
+        })
+        if (!saved) return
+        setDoc((item) =>
+          item && item.id === current.id ? { ...item, name: saved.name, desktopPath: saved.path, dirty: false } : item,
+        )
+        rememberDesktop(saved.path, saved.name, current.kind)
+        refreshRecents()
+        setToast(`已保存 ${saved.name}`)
+        return
+      }
       const result = await saveBlob({
         blob,
         name: current.name,
@@ -167,13 +210,25 @@ export function App() {
 
   function openRecent(item: RecentItem) {
     void (async () => {
+      if (item.path && window.litoDesktop) {
+        const picked = await window.litoDesktop.readFile(item.path)
+        if (!picked) {
+          setError('没有找到这个文件，可能已经移动或删除。')
+          return
+        }
+        const file = new File([picked.bytes], picked.name)
+        confirmIfDirty(() => {
+          void openFile(file, { desktopPath: picked.path })
+        })
+        return
+      }
       const file = await fileFromRecent(item)
       if (!file) {
         setError('没有权限读取这个文件，或文件已经移动。')
         return
       }
       confirmIfDirty(() => {
-        void openFile(file, item.handle)
+        void openFile(file, { handle: item.handle })
       })
     })().catch((err) => setError(messageOf(err)))
   }
@@ -206,7 +261,8 @@ export function App() {
         if (!file) return
         const extra = files.length > 1
         confirmIfDirty(() => {
-          void openFile(file).then(() => {
+          const desktopPath = window.litoDesktop?.pathForFile(file) || undefined
+          void openFile(file, desktopPath ? { desktopPath } : undefined).then(() => {
             if (extra) setToast('一次打开一个文件，已打开第一个')
           })
         })
@@ -269,6 +325,11 @@ export function App() {
           }
           onOpenRecent={openRecent}
           onForget={(id) => {
+            if (window.litoDesktop) {
+              forgetDesktop(id)
+              refreshRecents()
+              return
+            }
             void forget(id).then(refreshRecents).catch((err) => setError(messageOf(err)))
           }}
         />

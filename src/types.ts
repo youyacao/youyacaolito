@@ -10,6 +10,7 @@ export type OpenDoc = {
   name: string
   dirty: boolean
   handle?: FileSystemFileHandle
+  desktopPath?: string
   wordHtml?: string
   sheets?: SheetTab[]
   slideBuffer?: ArrayBuffer
