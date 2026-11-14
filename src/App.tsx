@@ -1,0 +1,340 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Home } from './components/Home'
+import { PptEditor } from './components/PptEditor'
+import { SheetEditor } from './components/SheetEditor'
+import { TopBar } from './components/TopBar'
+import { WordEditor } from './components/WordEditor'
+import { createSheet, createSlide, createWord, openArrayBuffer } from './lib/files'
+import { KIND_META } from './lib/kind'
+import { fileFromRecent, forget, listRecent, remember, type RecentItem } from './lib/recent'
+import { isAbort, saveBlob } from './lib/save'
+import type { EditorApi, OpenDoc } from './types'
+
+const OPEN_TYPES = [
+  {
+    description: '办公文件',
+    accept: {
+      [KIND_META.word.mime]: [KIND_META.word.ext],
+      [KIND_META.sheet.mime]: ['.xlsx', '.xls'],
+      'text/csv': ['.csv'],
+      [KIND_META.slide.mime]: [KIND_META.slide.ext],
+    },
+  },
+]
+
+export function App() {
+  const [doc, setDoc] = useState<OpenDoc | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+  const [leave, setLeave] = useState<(() => void) | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const [recents, setRecents] = useState<RecentItem[]>([])
+  const [canRemember, setCanRemember] = useState(() => typeof window.showOpenFilePicker === 'function')
+  const apiRef = useRef<EditorApi>({ getBlob: async () => new Blob() })
+  const docRef = useRef(doc)
+  const busyRef = useRef(busy)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const dragDepth = useRef(0)
+  const openRef = useRef<() => void>(() => {})
+  const saveRef = useRef<(forcePicker: boolean) => void>(() => {})
+
+  docRef.current = doc
+  busyRef.current = busy
+
+  const refreshRecents = useCallback(() => {
+    if (!window.showOpenFilePicker) return
+    listRecent().then(setRecents).catch(() => setCanRemember(false))
+  }, [])
+
+  useEffect(() => {
+    refreshRecents()
+  }, [refreshRecents])
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), 2600)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || busyRef.current) return
+      const key = event.key.toLowerCase()
+      if (key === 'o') {
+        event.preventDefault()
+        openRef.current()
+      } else if (key === 's' && docRef.current) {
+        event.preventDefault()
+        saveRef.current(event.shiftKey)
+      }
+    }
+    const onUnload = (event: BeforeUnloadEvent) => {
+      if (!docRef.current?.dirty) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('beforeunload', onUnload)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('beforeunload', onUnload)
+    }
+  }, [])
+
+  const markDirty = useCallback(() => {
+    setDoc((current) => (current && !current.dirty ? { ...current, dirty: true } : current))
+  }, [])
+
+  function confirmIfDirty(action: () => void) {
+    if (!docRef.current?.dirty) {
+      action()
+      return
+    }
+    setLeave(() => action)
+  }
+
+  async function openFile(file: File, handle?: FileSystemFileHandle) {
+    setBusy('正在打开…')
+    try {
+      const next = await openArrayBuffer(file.name, await file.arrayBuffer(), handle)
+      setDoc(next)
+      if (handle) {
+        await remember(handle, next.kind).catch(() => {})
+        refreshRecents()
+      }
+    } catch (err) {
+      setError(messageOf(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function pickOpen() {
+    if (busyRef.current) return
+    if (window.showOpenFilePicker) {
+      try {
+        const [handle] = await window.showOpenFilePicker({ multiple: false, types: OPEN_TYPES })
+        if (!handle) return
+        const file = await handle.getFile()
+        confirmIfDirty(() => {
+          void openFile(file, handle)
+        })
+      } catch (err) {
+        if (!isAbort(err)) setError(messageOf(err))
+      }
+      return
+    }
+    inputRef.current?.click()
+  }
+
+  async function save(forcePicker: boolean) {
+    const current = docRef.current
+    if (!current || busyRef.current) return
+    setBusy('正在保存…')
+    try {
+      const blob = await apiRef.current.getBlob(current.name)
+      const result = await saveBlob({
+        blob,
+        name: current.name,
+        kind: current.kind,
+        handle: current.handle,
+        forcePicker,
+      })
+      setDoc((item) =>
+        item && item.id === current.id
+          ? { ...item, name: result.name, handle: result.handle ?? item.handle, dirty: false }
+          : item,
+      )
+      if (result.handle) {
+        await remember(result.handle, current.kind).catch(() => {})
+        refreshRecents()
+      }
+      setToast(result.via === 'download' ? `已下载 ${result.name}` : `已保存 ${result.name}`)
+    } catch (err) {
+      if (!isAbort(err)) setError(messageOf(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  openRef.current = () => {
+    void pickOpen()
+  }
+  saveRef.current = (forcePicker) => {
+    void save(forcePicker)
+  }
+
+  function openRecent(item: RecentItem) {
+    void (async () => {
+      const file = await fileFromRecent(item)
+      if (!file) {
+        setError('没有权限读取这个文件，或文件已经移动。')
+        return
+      }
+      confirmIfDirty(() => {
+        void openFile(file, item.handle)
+      })
+    })().catch((err) => setError(messageOf(err)))
+  }
+
+  return (
+    <div
+      className={dragging ? 'app dragging' : 'app'}
+      onDragEnter={(event) => {
+        if (!hasFiles(event.dataTransfer)) return
+        event.preventDefault()
+        dragDepth.current += 1
+        setDragging(true)
+      }}
+      onDragOver={(event) => {
+        if (!hasFiles(event.dataTransfer)) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'copy'
+      }}
+      onDragLeave={() => {
+        dragDepth.current = Math.max(0, dragDepth.current - 1)
+        if (dragDepth.current === 0) setDragging(false)
+      }}
+      onDrop={(event) => {
+        if (!hasFiles(event.dataTransfer)) return
+        event.preventDefault()
+        dragDepth.current = 0
+        setDragging(false)
+        const files = [...event.dataTransfer.files]
+        const file = files[0]
+        if (!file) return
+        const extra = files.length > 1
+        confirmIfDirty(() => {
+          void openFile(file).then(() => {
+            if (extra) setToast('一次打开一个文件，已打开第一个')
+          })
+        })
+      }}
+    >
+      {doc ? (
+        <>
+          <TopBar
+            name={doc.name}
+            dirty={doc.dirty}
+            kind={doc.kind}
+            onBack={() => confirmIfDirty(() => setDoc(null))}
+            onSave={() => {
+              void save(false)
+            }}
+            onSaveAs={() => {
+              void save(true)
+            }}
+          />
+          {doc.kind === 'word' && (
+            <WordEditor key={doc.id} initialHtml={doc.wordHtml ?? '<p><br></p>'} apiRef={apiRef} onDirty={markDirty} />
+          )}
+          {doc.kind === 'sheet' && (
+            <SheetEditor key={doc.id} initial={doc.sheets ?? []} apiRef={apiRef} onDirty={markDirty} />
+          )}
+          {doc.kind === 'slide' && doc.deck && doc.slideBuffer && (
+            <PptEditor
+              key={doc.id}
+              initialBuffer={doc.slideBuffer}
+              initialDeck={doc.deck}
+              apiRef={apiRef}
+              onDirty={markDirty}
+              onError={setError}
+            />
+          )}
+        </>
+      ) : (
+        <Home
+          dragging={dragging}
+          recents={recents}
+          canRemember={canRemember}
+          onOpen={() => {
+            void pickOpen()
+          }}
+          onNewWord={() => confirmIfDirty(() => setDoc(createWord()))}
+          onNewSheet={() => confirmIfDirty(() => setDoc(createSheet()))}
+          onNewSlide={() =>
+            confirmIfDirty(() => {
+              void (async () => {
+                setBusy('正在准备演示文稿…')
+                try {
+                  setDoc(await createSlide())
+                } catch (err) {
+                  setError(messageOf(err))
+                } finally {
+                  setBusy(null)
+                }
+              })()
+            })
+          }
+          onOpenRecent={openRecent}
+          onForget={(id) => {
+            void forget(id).then(refreshRecents).catch((err) => setError(messageOf(err)))
+          }}
+        />
+      )}
+      <input
+        ref={inputRef}
+        className="file-input"
+        type="file"
+        accept=".docx,.xlsx,.xls,.csv,.pptx"
+        onChange={(event) => {
+          const file = event.target.files?.[0]
+          event.target.value = ''
+          if (!file) return
+          confirmIfDirty(() => {
+            void openFile(file)
+          })
+        }}
+      />
+      {dragging && <div className="dropmask">松开即可打开</div>}
+      {busy && <div className="busy">{busy}</div>}
+      {toast && <div className="toast">{toast}</div>}
+      {error && (
+        <div className="modal-back" role="alertdialog" aria-modal="true" aria-label="提示">
+          <div className="modal">
+            <h2>打不开</h2>
+            <p>{error}</p>
+            <div className="modal-actions">
+              <button type="button" className="primary" onClick={() => setError(null)}>
+                知道了
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {leave && (
+        <div className="modal-back" role="dialog" aria-modal="true" aria-label="未保存的修改">
+          <div className="modal">
+            <h2>放弃未保存的修改？</h2>
+            <p>当前文件还有没有保存的内容。离开后，这些修改不会保留。</p>
+            <div className="modal-actions">
+              <button type="button" className="ghost" onClick={() => setLeave(null)}>
+                继续编辑
+              </button>
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  const action = leave
+                  setLeave(null)
+                  action()
+                }}
+              >
+                放弃修改
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function hasFiles(data: DataTransfer | null) {
+  return !!data && [...data.types].includes('Files')
+}
+
+function messageOf(err: unknown) {
+  return err instanceof Error && err.message ? err.message : '没有完成这次操作。'
+}

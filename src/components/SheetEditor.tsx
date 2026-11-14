@@ -1,0 +1,779 @@
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject } from 'react'
+import { addrName, createGridView, isFormulaError } from '../lib/formula'
+import {
+  blankSheet,
+  cleanSheetName,
+  clearRange,
+  cloneSheets,
+  deleteCol,
+  deleteRow,
+  getCell,
+  insertCol,
+  insertRow,
+  pasteBlock,
+  setCell,
+  viewSize,
+  type SheetTab,
+} from '../lib/grid'
+import { downloadBlob } from '../lib/download'
+import { rowsToCsv, sheetsToBlob } from '../lib/sheetio'
+import type { EditorApi } from '../types'
+
+const ROW_H = 30
+const HEAD_W = 52
+const DEFAULT_COL = 112
+const MIN_COL = 56
+const MAX_COL = 480
+const OVERSCAN = 8
+
+type Pos = { r: number; c: number }
+type Edit = Pos & { surface: 'cell' | 'bar' }
+
+export function SheetEditor({
+  initial,
+  apiRef,
+  onDirty,
+}: {
+  initial: SheetTab[]
+  apiRef: MutableRefObject<EditorApi>
+  onDirty: () => void
+}) {
+  const [sheets, setSheets] = useState(initial)
+  const [active, setActive] = useState(0)
+  const [anchor, setAnchor] = useState<Pos>({ r: 0, c: 0 })
+  const [head, setHead] = useState<Pos>({ r: 0, c: 0 })
+  const [edit, setEdit] = useState<Edit | null>(null)
+  const [bar, setBar] = useState('')
+  const [widths, setWidths] = useState<number[]>([])
+  const [renaming, setRenaming] = useState<number | null>(null)
+  const [rename, setRename] = useState('')
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewH, setViewH] = useState(480)
+  const [dragging, setDragging] = useState(false)
+
+  const sheetsRef = useRef(sheets)
+  const activeRef = useRef(active)
+  const anchorRef = useRef(anchor)
+  const headRef = useRef(head)
+  const editRef = useRef(edit)
+  const draftRef = useRef('')
+  const pendingRef = useRef<(Pos & { shift: boolean }) | null>(null)
+  const undoRef = useRef<SheetTab[][]>([])
+  const redoRef = useRef<SheetTab[][]>([])
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const headRefEl = useRef<HTMLDivElement>(null)
+  const gridRef = useRef<HTMLDivElement>(null)
+  const widthsRef = useRef(widths)
+
+  sheetsRef.current = sheets
+  activeRef.current = active
+  anchorRef.current = anchor
+  headRef.current = head
+  editRef.current = edit
+  widthsRef.current = widths
+
+  const sheet = sheets[active] ?? sheets[0]
+  const rowCount = Math.max(1, sheet?.rowCount ?? 1)
+  const colCount = Math.max(1, sheet?.colCount ?? 1)
+  const view = useMemo(() => createGridView(sheet?.rows ?? []), [sheet])
+  const box = norm(anchor, head)
+
+  const colWidth = (c: number) => widths[c] ?? DEFAULT_COL
+  let tableWidth = HEAD_W
+  for (let c = 0; c < colCount; c++) tableWidth += colWidth(c)
+
+  const startRow = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN)
+  const endRow = Math.min(rowCount, startRow + Math.ceil(viewH / ROW_H) + OVERSCAN * 2)
+
+  function focusGrid() {
+    gridRef.current?.focus()
+  }
+
+  function rawAt(pos: Pos, source = sheetsRef.current) {
+    return getCell(source[activeRef.current]?.rows ?? [], pos.r, pos.c)
+  }
+
+  function pushUndo() {
+    undoRef.current = [...undoRef.current, cloneSheets(sheetsRef.current)].slice(-80)
+    redoRef.current = []
+  }
+
+  function replaceSheets(next: SheetTab[]) {
+    sheetsRef.current = next
+    setSheets(next)
+    onDirty()
+  }
+
+  function commitDraft(): SheetTab[] {
+    const currentEdit = editRef.current
+    const pending = pendingRef.current
+    pendingRef.current = null
+    if (!currentEdit) {
+      if (pending) {
+        choose(pending.r, pending.c, pending.shift)
+        focusGrid()
+      }
+      return sheetsRef.current
+    }
+    const value = draftRef.current
+    const pos = { r: currentEdit.r, c: currentEdit.c }
+    editRef.current = null
+    setEdit(null)
+    const tab = activeRef.current
+    const before = getCell(sheetsRef.current[tab]?.rows ?? [], pos.r, pos.c)
+    let next = sheetsRef.current
+    if (value !== before) {
+      pushUndo()
+      next = sheetsRef.current.map((item, index) => {
+        if (index !== tab) return item
+        const rows = setCell(item.rows, pos.r, pos.c, value)
+        const size = viewSize(rows)
+        return {
+          ...item,
+          rows,
+          rowCount: Math.max(item.rowCount, size.rowCount, pos.r + 1),
+          colCount: Math.max(item.colCount, size.colCount, pos.c + 1),
+        }
+      })
+      replaceSheets(next)
+    }
+    if (pending) {
+      choose(pending.r, pending.c, pending.shift)
+      focusGrid()
+    } else setBar(value)
+    draftRef.current = pending ? rawAt(pending, next) : value
+    return next
+  }
+
+  function choose(r: number, c: number, extend: boolean) {
+    const pos = clamp(r, c, rowCount, colCount)
+    if (extend) setHead(pos)
+    else {
+      setAnchor(pos)
+      setHead(pos)
+    }
+  }
+
+  function beginEdit(text: string, surface: 'cell' | 'bar', pos = anchorRef.current) {
+    const next = { r: pos.r, c: pos.c, surface }
+    draftRef.current = text
+    editRef.current = next
+    setEdit(next)
+    setBar(text)
+  }
+
+  function cancelEdit() {
+    pendingRef.current = null
+    editRef.current = null
+    setEdit(null)
+    const raw = rawAt(anchorRef.current)
+    draftRef.current = raw
+    setBar(raw)
+    focusGrid()
+  }
+
+  function move(dc: number, dr: number, extend = false) {
+    const base = extend ? headRef.current : anchorRef.current
+    choose(base.r + dr, base.c + dc, extend)
+  }
+
+  function undo() {
+    if (editRef.current) {
+      cancelEdit()
+      return
+    }
+    const snap = undoRef.current.pop()
+    if (!snap) return
+    redoRef.current.push(cloneSheets(sheetsRef.current))
+    const next = cloneSheets(snap)
+    sheetsRef.current = next
+    setSheets(next)
+    const tab = Math.min(activeRef.current, next.length - 1)
+    setActive(tab)
+    const size = next[tab]
+    setAnchor((pos) => clamp(pos.r, pos.c, size.rowCount, size.colCount))
+    setHead((pos) => clamp(pos.r, pos.c, size.rowCount, size.colCount))
+  }
+
+  function redo() {
+    if (editRef.current) cancelEdit()
+    const snap = redoRef.current.pop()
+    if (!snap) return
+    undoRef.current.push(cloneSheets(sheetsRef.current))
+    const next = cloneSheets(snap)
+    sheetsRef.current = next
+    setSheets(next)
+  }
+
+  function clearSelection() {
+    if (editRef.current) return
+    const tab = activeRef.current
+    const current = sheetsRef.current[tab]
+    if (!current) return
+    const range = norm(anchorRef.current, headRef.current)
+    const cleared = clearRange(current.rows, range.r1, range.c1, range.r2, range.c2)
+    if (cleared === current.rows) return
+    pushUndo()
+    replaceSheets(sheetsRef.current.map((item, index) => (index === tab ? { ...item, rows: cleared } : item)))
+  }
+
+  function mutateActive(change: (item: SheetTab) => SheetTab) {
+    const base = commitDraft()
+    const tab = activeRef.current
+    const current = base[tab]
+    if (!current) return
+    const changed = change(current)
+    if (changed === current) return
+    pushUndo()
+    replaceSheets(base.map((item, index) => (index === tab ? changed : item)))
+  }
+
+  function onGridKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.nativeEvent.isComposing || event.key === 'Process' || editRef.current) return
+    const key = event.key
+    const mod = event.ctrlKey || event.metaKey
+    if (mod && key.toLowerCase() === 'a') {
+      event.preventDefault()
+      setAnchor({ r: 0, c: 0 })
+      setHead({ r: rowCount - 1, c: colCount - 1 })
+      return
+    }
+    if (mod && key.toLowerCase() === 'z') {
+      event.preventDefault()
+      if (event.shiftKey) redo()
+      else undo()
+      return
+    }
+    if (mod && key.toLowerCase() === 'y') {
+      event.preventDefault()
+      redo()
+      return
+    }
+    if (mod && (key.toLowerCase() === 'c' || key.toLowerCase() === 'x' || key.toLowerCase() === 'v')) return
+    if (key === 'F2') {
+      event.preventDefault()
+      beginEdit(rawAt(anchorRef.current), 'cell')
+      return
+    }
+    if (key === 'Delete' || key === 'Backspace') {
+      event.preventDefault()
+      clearSelection()
+      return
+    }
+    if (key === 'Enter') {
+      event.preventDefault()
+      move(0, event.shiftKey ? -1 : 1)
+      return
+    }
+    if (key === 'Tab') {
+      event.preventDefault()
+      move(event.shiftKey ? -1 : 1, 0)
+      return
+    }
+    if (key === 'ArrowUp') return stop(event, () => move(0, -1, event.shiftKey))
+    if (key === 'ArrowDown') return stop(event, () => move(0, 1, event.shiftKey))
+    if (key === 'ArrowLeft') return stop(event, () => move(-1, 0, event.shiftKey))
+    if (key === 'ArrowRight') return stop(event, () => move(1, 0, event.shiftKey))
+    if (key === 'Home') return stop(event, () => choose(event.ctrlKey ? 0 : anchor.r, 0, event.shiftKey))
+    if (key === 'End') return stop(event, () => choose(event.ctrlKey ? rowCount - 1 : anchor.r, colCount - 1, event.shiftKey))
+    if (key === 'PageDown' || key === 'PageUp') {
+      const page = Math.max(1, Math.floor(viewH / ROW_H) - 1)
+      return stop(event, () => move(0, key === 'PageDown' ? page : -page, event.shiftKey))
+    }
+    if (key.length === 1 && !mod && !event.altKey) {
+      event.preventDefault()
+      beginEdit(key, 'cell')
+    }
+  }
+
+  function onEditKey(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing || event.key === 'Process') return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      cancelEdit()
+      return
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      commitDraft()
+      move(0, event.shiftKey ? -1 : 1)
+      focusGrid()
+      return
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      commitDraft()
+      move(event.shiftKey ? -1 : 1, 0)
+      focusGrid()
+      return
+    }
+    if (event.key.startsWith('Arrow')) {
+      event.preventDefault()
+      commitDraft()
+      if (event.key === 'ArrowUp') move(0, -1)
+      if (event.key === 'ArrowDown') move(0, 1)
+      if (event.key === 'ArrowLeft') move(-1, 0)
+      if (event.key === 'ArrowRight') move(1, 0)
+      focusGrid()
+    }
+  }
+
+  function onCopy(event: ClipboardEvent<HTMLDivElement>) {
+    if (editRef.current) return
+    event.preventDefault()
+    event.clipboardData.setData('text/plain', selectionTsv())
+    if (event.type === 'cut') clearSelection()
+  }
+
+  function selectionTsv() {
+    const rows = sheetsRef.current[activeRef.current]?.rows ?? []
+    const range = norm(anchorRef.current, headRef.current)
+    const lines: string[] = []
+    for (let r = range.r1; r <= range.r2; r++) {
+      const cells: string[] = []
+      for (let c = range.c1; c <= range.c2; c++) cells.push(getCell(rows, r, c))
+      lines.push(cells.join('\t'))
+    }
+    return lines.join('\n')
+  }
+
+  function onPaste(event: ClipboardEvent<HTMLDivElement>) {
+    if (editRef.current) return
+    const text = event.clipboardData.getData('text/plain')
+    if (!text) return
+    event.preventDefault()
+    const tab = activeRef.current
+    const current = sheetsRef.current[tab]
+    if (!current) return
+    const origin = anchorRef.current
+    const range = norm(origin, headRef.current)
+    let pasted = pasteBlock(current.rows, origin.r, origin.c, text)
+    if (pasted.height <= 1 && pasted.width <= 1 && (range.r2 > range.r1 || range.c2 > range.c1)) {
+      const value = getCell(pasted.rows, origin.r, origin.c)
+      let rows = current.rows
+      for (let r = range.r1; r <= range.r2; r++) {
+        for (let c = range.c1; c <= range.c2; c++) rows = setCell(rows, r, c, value)
+      }
+      pasted = { rows, height: range.r2 - range.r1 + 1, width: range.c2 - range.c1 + 1 }
+    }
+    pushUndo()
+    const size = viewSize(pasted.rows)
+    replaceSheets(
+      sheetsRef.current.map((item, index) => {
+        if (index !== tab) return item
+        return {
+          ...item,
+          rows: pasted.rows,
+          rowCount: Math.max(item.rowCount, size.rowCount, origin.r + pasted.height),
+          colCount: Math.max(item.colCount, size.colCount, origin.c + pasted.width),
+        }
+      }),
+    )
+  }
+
+  function onCellMouseDown(r: number, c: number, event: MouseEvent) {
+    if (editRef.current) {
+      pendingRef.current = { r, c, shift: event.shiftKey }
+      return
+    }
+    event.preventDefault()
+    focusGrid()
+    choose(r, c, event.shiftKey)
+    setDragging(true)
+  }
+
+  function finishRename() {
+    if (renaming === null) return
+    const index = renaming
+    const others = sheetsRef.current.filter((_, i) => i !== index).map((item) => item.name)
+    const name = cleanSheetName(rename, others)
+    setRenaming(null)
+    if (name === sheetsRef.current[index]?.name) return
+    pushUndo()
+    replaceSheets(sheetsRef.current.map((item, i) => (i === index ? { ...item, name } : item)))
+  }
+
+  apiRef.current = {
+    getBlob: () => Promise.resolve(sheetsToBlob(commitDraft())),
+  }
+
+  useEffect(() => {
+    if (editRef.current) return
+    const raw = getCell(sheet?.rows ?? [], anchor.r, anchor.c)
+    draftRef.current = raw
+    setBar(raw)
+  }, [sheet, anchor])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const top = head.r * ROW_H
+    const bottom = top + ROW_H
+    if (top < el.scrollTop) el.scrollTop = top
+    else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight
+    let left = HEAD_W
+    for (let c = 0; c < head.c; c++) left += widths[c] ?? DEFAULT_COL
+    const right = left + (widths[head.c] ?? DEFAULT_COL)
+    if (left < el.scrollLeft + HEAD_W) el.scrollLeft = Math.max(0, left - HEAD_W)
+    else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth
+    if (headRefEl.current) headRefEl.current.scrollLeft = el.scrollLeft
+  }, [head, widths])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const watch = () => setViewH(el.clientHeight || 480)
+    watch()
+    const observer = new ResizeObserver(watch)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    const stopDrag = () => setDragging(false)
+    window.addEventListener('mouseup', stopDrag)
+    return () => window.removeEventListener('mouseup', stopDrag)
+  }, [])
+
+  const activeRaw = rawAt(anchor)
+  const activeComputed = view(anchor.r, anchor.c)
+  const unsupported = activeRaw.startsWith('=') && (activeComputed === '#ERR' || activeComputed === '#NAME?' || activeComputed === '#VALUE!')
+  const summary = selectionSummary(sheet?.rows ?? [], view, box)
+
+  return (
+    <div className="editor sheet-editor">
+      <div className="formula-bar">
+        <div className="namebox">{addrName(anchor.r, anchor.c)}</div>
+        <input
+          data-role="formula"
+          aria-label="公式栏"
+          value={bar}
+          spellCheck={false}
+          onFocus={() => {
+            if (editRef.current?.r === anchor.r && editRef.current.c === anchor.c) {
+              beginEdit(draftRef.current, 'bar', anchor)
+              return
+            }
+            beginEdit(rawAt(anchor), 'bar', anchor)
+          }}
+          onChange={(event) => {
+            draftRef.current = event.target.value
+            if (!editRef.current) beginEdit(event.target.value, 'bar', anchorRef.current)
+            else setBar(event.target.value)
+          }}
+          onBlur={() => {
+            const next = document.activeElement
+            if (next instanceof HTMLElement && next.dataset.role === 'cell-editor') {
+              if (editRef.current) beginEdit(draftRef.current, 'cell', editRef.current)
+              return
+            }
+            commitDraft()
+          }}
+          onKeyDown={onEditKey}
+        />
+      </div>
+      {unsupported && <p className="hint">此公式将原样保存，Excel 打开后仍会计算。</p>}
+      <div className="sheet-tools">
+        <button type="button" className="tool" onClick={() => mutateActive((item) => ({ ...item, rows: insertRow(item.rows, anchor.r), rowCount: item.rowCount + 1 }))}>
+          插入行
+        </button>
+        <button type="button" className="tool" onClick={() => mutateActive((item) => item.rowCount <= 1 ? item : { ...item, rows: deleteRow(item.rows, anchor.r), rowCount: item.rowCount - 1 })}>
+          删除行
+        </button>
+        <button type="button" className="tool" onClick={() => mutateActive((item) => ({ ...item, rows: insertCol(item.rows, anchor.c), colCount: item.colCount + 1 }))}>
+          插入列
+        </button>
+        <button type="button" className="tool" onClick={() => mutateActive((item) => item.colCount <= 1 ? item : { ...item, rows: deleteCol(item.rows, anchor.c), colCount: item.colCount - 1 })}>
+          删除列
+        </button>
+        <button type="button" className="tool" onClick={undo}>撤销</button>
+        <button type="button" className="tool" onClick={redo}>重做</button>
+        <span className="grow" />
+        <button
+          type="button"
+          className="tool"
+          onClick={() => {
+            const latest = commitDraft()
+            const current = latest[activeRef.current]
+            if (!current) return
+            downloadBlob(new Blob([rowsToCsv(current.rows)], { type: 'text/csv;charset=utf-8' }), `${current.name || '表格'}.csv`)
+          }}
+        >
+          导出 CSV
+        </button>
+      </div>
+      <div className="grid-frame">
+        <div className="head-clip" ref={headRefEl}>
+          <div className="head-row" style={{ width: tableWidth }}>
+            <div className="corner" style={{ width: HEAD_W }} />
+            {Array.from({ length: colCount }, (_, c) => (
+              <div
+                key={c}
+                className={c >= box.c1 && c <= box.c2 ? 'colh on' : 'colh'}
+                style={{ width: colWidth(c) }}
+                onMouseDown={(event) => {
+                  event.preventDefault()
+                  focusGrid()
+                  setAnchor({ r: 0, c })
+                  setHead({ r: rowCount - 1, c })
+                }}
+              >
+                {colName(c)}
+                <i
+                  className="resize"
+                  onMouseDown={(event) => {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    const startX = event.clientX
+                    const startW = widthsRef.current[c] ?? DEFAULT_COL
+                    const moveWidth = (ev: globalThis.MouseEvent) => {
+                      const width = Math.min(MAX_COL, Math.max(MIN_COL, startW + ev.clientX - startX))
+                      setWidths((prev) => {
+                        const copy = prev.slice()
+                        copy[c] = width
+                        return copy
+                      })
+                    }
+                    const up = () => {
+                      window.removeEventListener('mousemove', moveWidth)
+                      window.removeEventListener('mouseup', up)
+                    }
+                    window.addEventListener('mousemove', moveWidth)
+                    window.addEventListener('mouseup', up)
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+        <div
+          ref={gridRef}
+          className="grid-scroll"
+          tabIndex={0}
+          aria-label="表格"
+          onKeyDown={onGridKey}
+          onCopy={onCopy}
+          onCut={onCopy}
+          onPaste={onPaste}
+          onScroll={(event) => {
+            const el = event.currentTarget
+            setScrollTop(el.scrollTop)
+            if (headRefEl.current) headRefEl.current.scrollLeft = el.scrollLeft
+          }}
+        >
+          <div className="grid-body" style={{ width: tableWidth, height: rowCount * ROW_H }}>
+            {Array.from({ length: endRow - startRow }, (_, offset) => {
+              const r = startRow + offset
+              return (
+                <div key={r} className="body-row" style={{ top: r * ROW_H, width: tableWidth, height: ROW_H }}>
+                  <div
+                    className={r >= box.r1 && r <= box.r2 ? 'rowh on' : 'rowh'}
+                    style={{ width: HEAD_W }}
+                    onMouseDown={(event) => {
+                      event.preventDefault()
+                      focusGrid()
+                      setAnchor({ r, c: 0 })
+                      setHead({ r, c: colCount - 1 })
+                    }}
+                  >
+                    {r + 1}
+                  </div>
+                  {Array.from({ length: colCount }, (_, c) => {
+                    const raw = getCell(sheet?.rows ?? [], r, c)
+                    const computed = view(r, c)
+                    const live = edit && edit.r === r && edit.c === c
+                    const text = live ? bar : shown(raw, computed)
+                    const numeric = !live && isNumeric(raw, computed)
+                    const selected = r >= box.r1 && r <= box.r2 && c >= box.c1 && c <= box.c2
+                    const current = anchor.r === r && anchor.c === c
+                    return (
+                      <div
+                        key={c}
+                        className={current ? 'cell active' : selected ? 'cell range' : 'cell'}
+                        style={{ width: colWidth(c) }}
+                        onMouseDown={(event) => onCellMouseDown(r, c, event)}
+                        onMouseEnter={() => {
+                          if (dragging && !editRef.current) setHead({ r, c })
+                        }}
+                        onDoubleClick={() => beginEdit(raw, 'cell', { r, c })}
+                      >
+                        {live && edit.surface === 'cell' ? (
+                          <input
+                            data-role="cell-editor"
+                            className="cell-input"
+                            value={bar}
+                            autoFocus
+                            aria-label={`${addrName(r, c)} 编辑`}
+                            onChange={(event) => {
+                              draftRef.current = event.target.value
+                              setBar(event.target.value)
+                            }}
+                            onKeyDown={onEditKey}
+                            onBlur={(event) => {
+                              const next = event.relatedTarget
+                              if (next instanceof HTMLElement && next.dataset.role === 'formula') {
+                                beginEdit(draftRef.current, 'bar', { r, c })
+                                return
+                              }
+                              commitDraft()
+                            }}
+                          />
+                        ) : (
+                          <span className={numeric ? 'num' : undefined}>{text}</span>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      </div>
+      <footer className="status">
+        <div className="tabs">
+          {sheets.map((item, index) =>
+            renaming === index ? (
+              <input
+                key={item.name}
+                className="tab-rename"
+                value={rename}
+                autoFocus
+                aria-label="工作表名称"
+                onChange={(event) => setRename(event.target.value)}
+                onBlur={finishRename}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') finishRename()
+                  if (event.key === 'Escape') setRenaming(null)
+                }}
+              />
+            ) : (
+              <button
+                key={`${item.name}-${index}`}
+                type="button"
+                className={index === active ? 'tab on' : 'tab'}
+                onClick={() => {
+                  commitDraft()
+                  setActive(index)
+                  setAnchor({ r: 0, c: 0 })
+                  setHead({ r: 0, c: 0 })
+                }}
+                onDoubleClick={() => {
+                  setRenaming(index)
+                  setRename(item.name)
+                }}
+              >
+                {item.name}
+              </button>
+            ),
+          )}
+          <button
+            type="button"
+            className="tool"
+            onClick={() => {
+              const base = commitDraft()
+              const name = cleanSheetName(`工作表${base.length + 1}`, base.map((item) => item.name))
+              pushUndo()
+              const next = [...base, blankSheet(name)]
+              replaceSheets(next)
+              setActive(next.length - 1)
+              setAnchor({ r: 0, c: 0 })
+              setHead({ r: 0, c: 0 })
+            }}
+          >
+            ＋
+          </button>
+          <button
+            type="button"
+            className="tool"
+            disabled={sheets.length <= 1}
+            onClick={() => {
+              if (sheetsRef.current.length <= 1) return
+              const base = commitDraft()
+              const tab = activeRef.current
+              pushUndo()
+              const next = base.filter((_, index) => index !== tab)
+              replaceSheets(next)
+              const nextActive = Math.min(tab, next.length - 1)
+              setActive(nextActive)
+              setAnchor({ r: 0, c: 0 })
+              setHead({ r: 0, c: 0 })
+            }}
+          >
+            删除表
+          </button>
+        </div>
+        <span>{summary}</span>
+      </footer>
+    </div>
+  )
+}
+
+function stop(event: KeyboardEvent, run: () => void) {
+  event.preventDefault()
+  run()
+}
+
+function clamp(r: number, c: number, rowCount: number, colCount: number): Pos {
+  return {
+    r: Math.min(Math.max(0, r), Math.max(0, rowCount - 1)),
+    c: Math.min(Math.max(0, c), Math.max(0, colCount - 1)),
+  }
+}
+
+function norm(a: Pos, b: Pos) {
+  return {
+    r1: Math.min(a.r, b.r),
+    c1: Math.min(a.c, b.c),
+    r2: Math.max(a.r, b.r),
+    c2: Math.max(a.c, b.c),
+  }
+}
+
+function colName(index: number) {
+  let n = index + 1
+  let out = ''
+  while (n > 0) {
+    const rem = (n - 1) % 26
+    out = String.fromCharCode(65 + rem) + out
+    n = Math.floor((n - 1) / 26)
+  }
+  return out
+}
+
+function shown(raw: string, computed: string) {
+  if (raw.startsWith('=') && (computed === '#ERR' || computed === '#NAME?' || computed === '#VALUE!')) return raw
+  return computed
+}
+
+function isNumeric(raw: string, computed: string) {
+  if (!computed || isFormulaError(computed)) return false
+  if (raw.startsWith('=') && shown(raw, computed) === raw) return false
+  return /^-?\d+(\.\d+)?$/.test(computed)
+}
+
+function selectionSummary(
+  rows: string[][],
+  view: (r: number, c: number) => string,
+  box: { r1: number; c1: number; r2: number; c2: number },
+) {
+  const countCells = (box.r2 - box.r1 + 1) * (box.c2 - box.c1 + 1)
+  if (countCells <= 1) return '单击选择，双击或直接输入开始编辑'
+  if (countCells > 5000) return `已选 ${countCells} 个单元格`
+  let filled = 0
+  let numeric = 0
+  let sum = 0
+  for (let r = box.r1; r <= box.r2; r++) {
+    for (let c = box.c1; c <= box.c2; c++) {
+      const raw = getCell(rows, r, c)
+      const value = shown(raw, view(r, c))
+      if (value !== '') filled += 1
+      if (isNumeric(raw, view(r, c))) {
+        numeric += 1
+        sum += Number(view(r, c))
+      }
+    }
+  }
+  const rounded = Math.round((sum + Number.EPSILON) * 1e10) / 1e10
+  return numeric > 0 ? `计数 ${filled} · 求和 ${Object.is(rounded, -0) ? '0' : String(rounded)}` : `计数 ${filled}`
+}

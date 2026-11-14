@@ -1,0 +1,96 @@
+import { blankSheet, type SheetTab } from './grid'
+import { ensureExt, type Kind } from './kind'
+import { blankPptx, parsePpt, type Deck } from './ppt'
+import { readSheets } from './sheetio'
+import type { OpenDoc } from '../types'
+import { docxToHtml } from './word'
+
+export function createWord(): OpenDoc {
+  return {
+    id: crypto.randomUUID(),
+    kind: 'word',
+    name: '未命名.docx',
+    dirty: false,
+    wordHtml: '<p><br></p>',
+  }
+}
+
+export function createSheet(): OpenDoc {
+  return {
+    id: crypto.randomUUID(),
+    kind: 'sheet',
+    name: '未命名.xlsx',
+    dirty: false,
+    sheets: [blankSheet()],
+  }
+}
+
+export async function createSlide(): Promise<OpenDoc> {
+  const slideBuffer = await blankPptx()
+  const deck = await parsePpt(slideBuffer)
+  return {
+    id: crypto.randomUUID(),
+    kind: 'slide',
+    name: '未命名.pptx',
+    dirty: false,
+    slideBuffer,
+    deck,
+  }
+}
+
+export async function openArrayBuffer(
+  name: string,
+  buffer: ArrayBuffer,
+  handle?: FileSystemFileHandle,
+): Promise<OpenDoc> {
+  if (buffer.byteLength > 80 * 1024 * 1024) throw new Error('文件超过 80MB，这一版先不打开。')
+  const kind = detectKind(name, buffer)
+  const id = crypto.randomUUID()
+  const nextName =
+    kind === 'sheet' && !name.toLowerCase().endsWith('.xlsx')
+      ? ensureExt(name.replace(/\.[^.]+$/, ''), '.xlsx')
+      : name
+  try {
+    if (kind === 'word') {
+      return { id, kind, name: nextName, handle, dirty: false, wordHtml: await docxToHtml(buffer) }
+    }
+    if (kind === 'sheet') {
+      return { id, kind, name: nextName, handle, dirty: false, sheets: await readSheets(buffer, name) }
+    }
+    return { id, kind, name: nextName, handle, dirty: false, slideBuffer: buffer, deck: await parsePpt(buffer) }
+  } catch (err) {
+    if (err instanceof Error && /[\u4e00-\u9fff]/.test(err.message)) throw err
+    throw new Error(fallbackMessage(kind))
+  }
+}
+
+function detectKind(name: string, buffer: ArrayBuffer): Kind {
+  const ext = name.split('.').pop()?.toLowerCase() ?? ''
+  if (ext === 'doc' || ext === 'docm') throw new Error('旧版或带宏的 Word 还不能直接打开，请先另存为 .docx。')
+  if (ext === 'ppt' || ext === 'pptm') throw new Error('旧版或带宏的演示文稿还不能直接打开，请先另存为 .pptx。')
+  if (ext === 'xlsm' || ext === 'xltm') throw new Error('带宏的表格还不能直接打开，请先另存为 .xlsx。')
+  const head = new Uint8Array(buffer.slice(0, 4))
+  const zip = head[0] === 0x50 && head[1] === 0x4b
+  if (ext === 'docx') {
+    if (!zip) throw new Error('这个 Word 文件不是 .docx，可能是旧版或加密文件。')
+    return 'word'
+  }
+  if (ext === 'pptx') {
+    if (!zip) throw new Error('这个演示文稿不是 .pptx，可能是旧版或加密文件。')
+    return 'slide'
+  }
+  if (ext === 'xlsx') {
+    if (!zip) throw new Error('这个表格不是 .xlsx，可能已加密或损坏。')
+    return 'sheet'
+  }
+  if (ext === 'xls' || ext === 'csv') return 'sheet'
+  throw new Error('请打开 Word（.docx）、表格（.xlsx / .xls / .csv）或演示文稿（.pptx）。')
+}
+
+function fallbackMessage(kind: Kind): string {
+  if (kind === 'word') return '这个 Word 文件打不开，可能已损坏，或不是 .docx。'
+  if (kind === 'sheet') return '这个表格打不开，可能已损坏。'
+  return '这个演示文稿打不开，可能已损坏，或不是 .pptx。'
+}
+
+export type { SheetTab, Deck }
