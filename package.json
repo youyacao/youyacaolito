@@ -17,6 +17,8 @@
   },
   "dependencies": {
     "buffer": "^5.7.1",
+    "cfb": "^1.2.2",
+    "crypto-js": "^4.1.1",
     "docx": "^9.5.1",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",
@@ -29,12 +31,14 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@types/crypto-js": "^4.2.2",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.4.1",
     "electron": "^33.4.11",
     "electron-builder": "^25.1.8",
     "happy-dom": "^17.4.4",
+    "officecrypto-tool": "^0.0.19",
     "readable-stream": "^4.8.0",
     "sharp": "^0.35.5",
     "typescript": "^5.8.3",
