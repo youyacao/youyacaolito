@@ -89,6 +89,7 @@ button:disabled { cursor: default; opacity: 0.45; }
 }
 .sheet-tools .quiet { white-space: nowrap; flex-shrink: 0; }
 .tool:hover { background: #efe8da; }
+.tool.on { background: #e7f3ec; border-color: var(--green); color: var(--green-dark); }
 .sep { width: 1px; height: 18px; background: var(--line); margin: 0 4px; }
 .word-scroll { flex: 1; overflow: auto; padding: 28px 16px 48px; }
 .page {
@@ -112,6 +113,16 @@ button:disabled { cursor: default; opacity: 0.45; }
   min-height: 36px; padding: 4px 12px; color: var(--muted); font-size: 13px;
   border-top: 1px solid var(--line); background: var(--paper-2);
 }
+.status-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.findbar {
+  display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: #f7f1e4;
+  border-bottom: 1px solid var(--line); overflow-x: auto;
+}
+.find-input {
+  width: 168px; flex: 0 0 168px; height: 32px; border: 1px solid var(--line); border-radius: 8px;
+  padding: 0 10px; background: white;
+}
+.find-note { color: var(--muted); font-size: 13px; white-space: nowrap; }
 
 .formula-bar input { flex: 1; min-width: 0; height: 34px; border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; background: white; }
 .namebox {
@@ -139,12 +150,23 @@ button:disabled { cursor: default; opacity: 0.45; }
 .cell span { display: block; overflow: hidden; text-overflow: ellipsis; }
 .cell .num { text-align: right; font-variant-numeric: tabular-nums; }
 .cell-input { position: absolute; inset: 0; width: 100%; border: 0; margin: 0; padding: 0 6px; background: white; outline: none; }
-.tabs { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: auto; }
-.tab, .tab-rename {
-  border: 1px solid transparent; background: transparent; border-radius: 8px; min-height: 28px; padding: 0 10px;
+.sheet-tabs {
+  display: flex; align-items: center; min-height: 46px; padding: 6px 10px;
+  background: #e7dcc6; border-top: 1px solid #c9b89a;
 }
-.tab.on { background: white; border-color: var(--line); color: var(--ink); }
-.tab-rename { width: 120px; border-color: var(--line); background: white; }
+.tabs {
+  display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%;
+  flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+}
+.sheet-tabs .tab, .sheet-tabs .tab-rename, .sheet-tabs .tool {
+  white-space: nowrap; flex-shrink: 0; line-height: 32px; height: 32px;
+}
+.tab, .tab-rename {
+  border: 1px solid #d5c7ae; background: #fbf8f2; border-radius: 8px; min-height: 32px; padding: 0 12px;
+  color: var(--ink);
+}
+.tab.on { background: white; border-color: var(--green); color: var(--green-dark); font-weight: 650; }
+.tab-rename { width: 120px; border-color: var(--green); background: white; }
 
 .ppt-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 220px 1fr; }
 .film { overflow: auto; border-right: 1px solid var(--line); padding: 10px; background: var(--paper-2); }
@@ -199,7 +221,7 @@ button:disabled { cursor: default; opacity: 0.45; }
 }
 
 @media print {
-  .top, .toolbar, .status, .sheet-tools, .formula-bar, .hint, .film, .toast, .busy, .modal-back { display: none !important; }
+  .top, .toolbar, .status, .sheet-tabs, .sheet-tools, .formula-bar, .findbar, .hint, .film, .toast, .busy, .modal-back { display: none !important; }
   .word-scroll, .stage { overflow: visible; padding: 0; }
   .page, .slide { box-shadow: none; border: 0; }
   .ppt-body { display: block; }

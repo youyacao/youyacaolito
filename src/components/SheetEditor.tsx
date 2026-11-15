@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject } from 'react'
+import { FindBar } from './FindBar'
+import { nextHit, replaceLiteral, searchable, type CellPos } from '../lib/find'
 import { addrName, createGridView, isFormulaError } from '../lib/formula'
 import {
   blankSheet,
@@ -52,6 +54,11 @@ export function SheetEditor({
   const [scrollTop, setScrollTop] = useState(0)
   const [viewH, setViewH] = useState(480)
   const [dragging, setDragging] = useState(false)
+  const [findOpen, setFindOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [replacement, setReplacement] = useState('')
+  const [findNote, setFindNote] = useState('')
+  const [findScope, setFindScope] = useState<'sheet' | 'book'>('sheet')
 
   const sheetsRef = useRef(sheets)
   const activeRef = useRef(active)
@@ -62,9 +69,10 @@ export function SheetEditor({
   const pendingRef = useRef<(Pos & { shift: boolean }) | null>(null)
   const undoRef = useRef<SheetTab[][]>([])
   const redoRef = useRef<SheetTab[][]>([])
-  const scrollRef = useRef<HTMLDivElement>(null)
   const headRefEl = useRef<HTMLDivElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
+  const tabsRef = useRef<HTMLDivElement>(null)
+  const findCursor = useRef<CellPos | null>(null)
   const widthsRef = useRef(widths)
 
   sheetsRef.current = sheets
@@ -407,7 +415,7 @@ export function SheetEditor({
   }, [sheet, anchor])
 
   useEffect(() => {
-    const el = scrollRef.current
+    const el = gridRef.current
     if (!el) return
     const top = head.r * ROW_H
     const bottom = top + ROW_H
@@ -422,7 +430,7 @@ export function SheetEditor({
   }, [head, widths])
 
   useEffect(() => {
-    const el = scrollRef.current
+    const el = gridRef.current
     if (!el) return
     const watch = () => setViewH(el.clientHeight || 480)
     watch()
@@ -436,6 +444,148 @@ export function SheetEditor({
     window.addEventListener('mouseup', stopDrag)
     return () => window.removeEventListener('mouseup', stopDrag)
   }, [])
+
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'f') return
+      event.preventDefault()
+      setFindOpen(true)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  useEffect(() => {
+    const bar = tabsRef.current
+    const current = bar?.querySelector<HTMLElement>('.tab.on')
+    if (!bar || !current) return
+    const left = current.offsetLeft
+    const right = left + current.offsetWidth
+    if (left < bar.scrollLeft) bar.scrollLeft = left
+    else if (right > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = right - bar.clientWidth
+  }, [active, sheets])
+
+  function hitsFor(scope: 'sheet' | 'book', source = sheetsRef.current): CellPos[] {
+    if (!query) return []
+    const indexes = scope === 'sheet' ? [activeRef.current] : source.map((_, index) => index)
+    const hits: CellPos[] = []
+    for (const sheetIndex of indexes) {
+      const rows = source[sheetIndex]?.rows ?? []
+      const grid = createGridView(rows)
+      rows.forEach((row, r) => {
+        row.forEach((raw, c) => {
+          if (searchable(raw, shown(raw, grid(r, c)), query)) hits.push({ sheet: sheetIndex, r, c })
+        })
+      })
+    }
+    return hits
+  }
+
+  function revealHit(hit: CellPos) {
+    findCursor.current = hit
+    setActive(hit.sheet)
+    setAnchor({ r: hit.r, c: hit.c })
+    setHead({ r: hit.r, c: hit.c })
+  }
+
+  function findIn(scope: 'sheet' | 'book') {
+    if (scope !== findScope) findCursor.current = null
+    setFindScope(scope)
+    commitDraft()
+    if (!query) {
+      setFindNote('请输入要查找的内容')
+      return
+    }
+    const hits = hitsFor(scope)
+    if (!hits.length) {
+      findCursor.current = null
+      setFindNote('没有找到')
+      return
+    }
+    const here = { sheet: activeRef.current, r: anchorRef.current.r, c: anchorRef.current.c }
+    const index = nextHit(hits, findCursor.current, here)
+    const hit = hits[index]
+    revealHit(hit)
+    const where = scope === 'book' ? `${sheetsRef.current[hit.sheet]?.name ?? ''} · ` : ''
+    setFindNote(`${where}第 ${index + 1} 处，共 ${hits.length} 处`)
+  }
+
+  function applyReplace(latest: SheetTab[], hits: CellPos[]): number {
+    if (!query || !hits.length) return 0
+    const wanted = new Set(hits.map((hit) => `${hit.sheet}:${hit.r}:${hit.c}`))
+    let count = 0
+    const next = latest.map((item, sheetIndex) => {
+      const grid = createGridView(item.rows)
+      let rows = item.rows
+      item.rows.forEach((row, r) => {
+        row.forEach((raw, c) => {
+          if (!wanted.has(`${sheetIndex}:${r}:${c}`)) return
+          const source = searchable(raw, shown(raw, grid(r, c)), query)
+          if (source == null) return
+          const result = replaceLiteral(source, query, replacement)
+          if (!result.count || result.value === raw) return
+          rows = setCell(rows, r, c, result.value)
+          count += 1
+        })
+      })
+      if (rows === item.rows) return item
+      const size = viewSize(rows)
+      return {
+        ...item,
+        rows,
+        rowCount: Math.max(item.rowCount, size.rowCount),
+        colCount: Math.max(item.colCount, size.colCount),
+      }
+    })
+    if (!count) return 0
+    pushUndo()
+    replaceSheets(next)
+    return count
+  }
+
+  function replaceOne() {
+    const latest = commitDraft()
+    if (!query) {
+      setFindNote('请输入要查找的内容')
+      return
+    }
+    const hits = hitsFor(findScope, latest)
+    if (!hits.length) {
+      setFindNote('没有找到')
+      return
+    }
+    const cursor = findCursor.current
+    const currentIndex = cursor
+      ? hits.findIndex((hit) => hit.sheet === cursor.sheet && hit.r === cursor.r && hit.c === cursor.c)
+      : -1
+    const here = { sheet: activeRef.current, r: anchorRef.current.r, c: anchorRef.current.c }
+    const index = currentIndex >= 0 ? currentIndex : nextHit(hits, null, here)
+    const hit = hits[index]
+    if (!applyReplace(latest, [hit])) {
+      setFindNote('没有找到')
+      return
+    }
+    const rest = hitsFor(findScope)
+    const follow = rest.find(
+      (item) => item.sheet > hit.sheet || (item.sheet === hit.sheet && (item.r > hit.r || (item.r === hit.r && item.c > hit.c))),
+    )
+    if (follow) revealHit(follow)
+    else findCursor.current = null
+    const where = findScope === 'book' ? '整个工作簿' : '本表'
+    setFindNote(`已在${where}替换 1 处${rest.length ? `，还有 ${rest.length} 处` : ''}`)
+  }
+
+  function replaceAll() {
+    const latest = commitDraft()
+    if (!query) {
+      setFindNote('请输入要查找的内容')
+      return
+    }
+    const count = applyReplace(latest, hitsFor(findScope, latest))
+    findCursor.current = null
+    const where = findScope === 'book' ? '整个工作簿' : '本表'
+    setFindNote(count ? `已在${where}替换 ${count} 处` : '没有找到')
+  }
 
   const activeRaw = rawAt(anchor)
   const activeComputed = view(anchor.r, anchor.c)
@@ -474,6 +624,41 @@ export function SheetEditor({
           onKeyDown={onEditKey}
         />
       </div>
+      {findOpen && (
+        <FindBar
+          query={query}
+          replacement={replacement}
+          note={findNote}
+          onQuery={(value) => {
+            findCursor.current = null
+            setQuery(value)
+          }}
+          onReplacement={setReplacement}
+          onQueryKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              findIn(findScope)
+            } else if (event.key === 'Escape') {
+              event.preventDefault()
+              setFindOpen(false)
+            }
+          }}
+          onClose={() => setFindOpen(false)}
+        >
+          <button type="button" className={findScope === 'sheet' ? 'tool on' : 'tool'} onClick={() => findIn('sheet')}>
+            查找本表
+          </button>
+          <button type="button" className={findScope === 'book' ? 'tool on' : 'tool'} onClick={() => findIn('book')}>
+            查找整个工作簿
+          </button>
+          <button type="button" className="tool" onClick={replaceOne}>
+            替换
+          </button>
+          <button type="button" className="tool" onClick={replaceAll}>
+            全部替换
+          </button>
+        </FindBar>
+      )}
       {unsupported && <p className="hint">此公式将原样保存，Excel 打开后仍会计算。</p>}
       <div className="sheet-tools">
         <button type="button" className="tool" onClick={() => mutateActive((item) => ({ ...item, rows: insertRow(item.rows, anchor.r), rowCount: item.rowCount + 1 }))}>
@@ -490,6 +675,9 @@ export function SheetEditor({
         </button>
         <button type="button" className="tool" onClick={undo}>撤销</button>
         <button type="button" className="tool" onClick={redo}>重做</button>
+        <button type="button" className="tool" onClick={() => setFindOpen((open) => !open)}>
+          查找
+        </button>
         <span className="grow" />
         <button
           type="button"
@@ -632,8 +820,8 @@ export function SheetEditor({
           </div>
         </div>
       </div>
-      <footer className="status">
-        <div className="tabs">
+      <div className="sheet-tabs">
+        <div className="tabs" ref={tabsRef}>
           {sheets.map((item, index) =>
             renaming === index ? (
               <input
@@ -705,7 +893,9 @@ export function SheetEditor({
             删除表
           </button>
         </div>
-        <span>{locked ? `${summary} · 有密码，保存后仍然加密` : summary}</span>
+      </div>
+      <footer className="status">
+        <span className="status-note">{locked ? `${summary} · 有密码，保存后仍然加密` : summary}</span>
       </footer>
     </div>
   )
