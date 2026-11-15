@@ -1,16 +1,18 @@
 import * as XLSX from 'xlsx'
 import { createGridView, isFormulaError } from './formula'
 import { cleanSheetName, trimRows, viewSize, type SheetTab } from './grid'
+import { decryptXlsx, isEncryptedXlsx } from './office-crypto'
 
 const MAX_ROW = 50000
 const MAX_COL = 300
 
-export async function readSheets(buffer: ArrayBuffer, filename: string): Promise<SheetTab[]> {
+export async function readSheets(buffer: ArrayBuffer, filename: string, password?: string): Promise<SheetTab[]> {
   const ext = filename.split('.').pop()?.toLowerCase() ?? ''
+  const source = ext === 'xlsx' && isEncryptedXlsx(buffer) ? decryptXlsx(buffer, password) : buffer
   const book =
     ext === 'csv'
-      ? XLSX.read(decodeCsv(buffer), { type: 'string', cellFormula: true, cellDates: true })
-      : XLSX.read(new Uint8Array(buffer), { type: 'array', cellFormula: true, cellDates: true })
+      ? XLSX.read(decodeCsv(source), { type: 'string', cellFormula: true, cellDates: true })
+      : XLSX.read(new Uint8Array(source), { type: 'array', cellFormula: true, cellDates: true })
   if (!book.SheetNames.length) return [emptyTab('工作表1')]
   return book.SheetNames.map((name) => {
     const rows = sheetToRows(book.Sheets[name])

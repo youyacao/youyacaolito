@@ -6,6 +6,7 @@ import { TopBar } from './components/TopBar'
 import { WordEditor } from './components/WordEditor'
 import { forgetDesktop, listDesktopRecent, rememberDesktop } from './lib/desktop'
 import { createSheet, createSlide, createWord, openArrayBuffer } from './lib/files'
+import { encryptXlsx, WorkbookPasswordError } from './lib/office-crypto'
 import { KIND_META, ensureExt, type Kind } from './lib/kind'
 import { fileFromRecent, forget, listRecent, remember, type RecentItem } from './lib/recent'
 import { isAbort, saveBlob } from './lib/save'
@@ -53,6 +54,7 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null)
   const [leave, setLeave] = useState<(() => void) | null>(null)
   const [dragging, setDragging] = useState(false)
+const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
   const [recents, setRecents] = useState<RecentItem[]>([])
   const [canRemember, setCanRemember] = useState(
     () => typeof window.litoDesktop !== 'undefined' || typeof window.showOpenFilePicker === 'function',
@@ -150,12 +152,17 @@ export function App() {
     setLeave(() => action)
   }
 
-  async function openFile(file: File, source?: { handle?: FileSystemFileHandle; desktopPath?: string }) {
+  async function openFile(
+    file: File,
+    source?: { handle?: FileSystemFileHandle; desktopPath?: string },
+    password?: string,
+  ) {
     setBusy('正在打开…')
     try {
-      const next = await openArrayBuffer(file.name, await file.arrayBuffer(), source?.handle)
+      const next = await openArrayBuffer(file.name, await file.arrayBuffer(), source?.handle, password)
       if (source?.desktopPath) next.desktopPath = source.desktopPath
       setDoc(next)
+      setLockedFile(null)
       if (source?.handle) {
         await remember(source.handle, next.kind).catch(() => {})
         refreshRecents()
@@ -164,6 +171,15 @@ export function App() {
         refreshRecents()
       }
     } catch (err) {
+      if (err instanceof WorkbookPasswordError) {
+        setLockedFile({
+          file,
+          source,
+          message: err.kind === 'incorrect' ? err.message : undefined,
+        })
+        return
+      }
+      setLockedFile(null)
       setError(messageOf(err))
     } finally {
       setBusy(null)
@@ -213,7 +229,11 @@ export function App() {
     if (!current || busyRef.current) return
     setBusy('正在保存…')
     try {
-      const blob = await apiRef.current.getBlob(current.name)
+      let blob = await apiRef.current.getBlob(current.name)
+      if (current.kind === 'sheet' && current.sheetPassword != null) {
+        const locked = encryptXlsx(await blob.arrayBuffer(), current.sheetPassword)
+        blob = new Blob([locked], { type: blob.type })
+      }
       if (window.litoDesktop) {
         const ext = KIND_META[current.kind].ext
         const saved = await window.litoDesktop.saveFile({
@@ -348,7 +368,13 @@ export function App() {
             />
           )}
           {doc.kind === 'sheet' && (
-            <SheetEditor key={doc.id} initial={doc.sheets ?? []} apiRef={apiRef} onDirty={markDirty} />
+            <SheetEditor
+              key={doc.id}
+              initial={doc.sheets ?? []}
+              locked={Boolean(doc.sheetPassword)}
+              apiRef={apiRef}
+              onDirty={markDirty}
+            />
           )}
           {doc.kind === 'slide' && doc.deck && doc.slideBuffer && (
             <PptEditor
@@ -432,6 +458,16 @@ export function App() {
           </div>
         </div>
       )}
+      {lockedFile && (
+        <PasswordDialog
+          key={`${lockedFile.file.name}-${lockedFile.file.size}-${lockedFile.file.lastModified}`}
+          message={lockedFile.message}
+          onCancel={() => setLockedFile(null)}
+          onSubmit={(password) => {
+            void openFile(lockedFile.file, lockedFile.source, password)
+          }}
+        />
+      )}
       {leave && (
         <div className="modal-back" role="dialog" aria-modal="true" aria-label="未保存的修改">
           <div className="modal">
@@ -462,6 +498,55 @@ export function App() {
 
 function hasFiles(data: DataTransfer | null) {
   return !!data && [...data.types].includes('Files')
+}
+
+function PasswordDialog({
+  message,
+  onCancel,
+  onSubmit,
+}: {
+  message?: string
+  onCancel: () => void
+  onSubmit: (password: string) => void
+}) {
+  const [value, setValue] = useState('')
+  return (
+    <div className="modal-back" role="dialog" aria-modal="true" aria-label="输入密码">
+      <form
+        className="modal"
+        onSubmit={(event) => {
+          event.preventDefault()
+          onSubmit(value)
+        }}
+      >
+        <h2>输入密码</h2>
+        <p>这个表格已加密。输入打开密码后才能查看和编辑。</p>
+        {message ? <p className="warn">{message}</p> : null}
+        <input
+          className="secret"
+          type="password"
+          autoFocus
+          value={value}
+          aria-label="密码"
+          onChange={(event) => setValue(event.target.value)}
+        />
+        <div className="modal-actions">
+          <button type="button" className="ghost" onClick={onCancel}>
+            取消
+          </button>
+          <button type="submit" className="primary">
+            打开
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+type PendingOpen = {
+  file: File
+  source?: { handle?: FileSystemFileHandle; desktopPath?: string }
+  message?: string
 }
 
 function messageOf(err: unknown) {

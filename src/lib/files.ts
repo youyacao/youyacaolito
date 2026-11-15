@@ -1,5 +1,6 @@
 import { blankSheet, type SheetTab } from './grid'
 import { ensureExt, type Kind } from './kind'
+import { isEncryptedXlsx } from './office-crypto'
 import { blankPptx, parsePpt, type Deck } from './ppt'
 import { readSheets } from './sheetio'
 import type { OpenDoc } from '../types'
@@ -42,6 +43,7 @@ export async function openArrayBuffer(
   name: string,
   buffer: ArrayBuffer,
   handle?: FileSystemFileHandle,
+  password?: string,
 ): Promise<OpenDoc> {
   if (buffer.byteLength > 80 * 1024 * 1024) throw new Error('文件超过 80MB，这一版先不打开。')
   const kind = detectKind(name, buffer)
@@ -58,7 +60,16 @@ export async function openArrayBuffer(
       return { id, kind, name: nextName, handle, dirty: false, wordHtml: await wordFileToHtml(buffer) }
     }
     if (kind === 'sheet') {
-      return { id, kind, name: nextName, handle, dirty: false, sheets: await readSheets(buffer, name) }
+      const locked = name.toLowerCase().endsWith('.xlsx') && isEncryptedXlsx(buffer)
+      return {
+        id,
+        kind,
+        name: nextName,
+        handle,
+        dirty: false,
+        sheets: await readSheets(buffer, name, password),
+        sheetPassword: locked ? password : undefined,
+      }
     }
     return { id, kind, name: nextName, handle, dirty: false, slideBuffer: buffer, deck: await parsePpt(buffer) }
   } catch (err) {
@@ -89,7 +100,7 @@ function detectKind(name: string, buffer: ArrayBuffer): Kind {
     return 'slide'
   }
   if (ext === 'xlsx') {
-    if (!zip) throw new Error('这个表格不是 .xlsx，可能已加密或损坏。')
+    if (!zip && !ole) throw new Error('这个表格不是 .xlsx，可能已损坏。')
     return 'sheet'
   }
   if (ext === 'xls' || ext === 'csv') return 'sheet'

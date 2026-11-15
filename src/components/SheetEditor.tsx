@@ -31,10 +31,12 @@ type Edit = Pos & { surface: 'cell' | 'bar' }
 
 export function SheetEditor({
   initial,
+  locked = false,
   apiRef,
   onDirty,
 }: {
   initial: SheetTab[]
+  locked?: boolean
   apiRef: MutableRefObject<EditorApi>
   onDirty: () => void
 }) {
@@ -703,7 +705,7 @@ export function SheetEditor({
             删除表
           </button>
         </div>
-        <span>{summary}</span>
+        <span>{locked ? `${summary} · 有密码，保存后仍然加密` : summary}</span>
       </footer>
     </div>
   )

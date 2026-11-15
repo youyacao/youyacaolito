@@ -13,6 +13,7 @@ export type OpenDoc = {
   desktopPath?: string
   wordHtml?: string
   sheets?: SheetTab[]
+  sheetPassword?: string
   slideBuffer?: ArrayBuffer
   deck?: Deck
 }
