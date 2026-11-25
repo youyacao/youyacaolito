@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject } from 'react'
 import { FindBar } from './FindBar'
+import { useCommand } from '../lib/commands'
 import { nextHit, replaceLiteral, searchable, type CellPos } from '../lib/find'
 import { addrName, createGridView, isFormulaError } from '../lib/formula'
 import {
@@ -55,6 +56,8 @@ export function SheetEditor({
   const [viewH, setViewH] = useState(480)
   const [dragging, setDragging] = useState(false)
   const [findOpen, setFindOpen] = useState(false)
+  const [findFocus, setFindFocus] = useState<'query' | 'replace'>('query')
+  const [findTick, setFindTick] = useState(0)
   const [query, setQuery] = useState('')
   const [replacement, setReplacement] = useState('')
   const [findNote, setFindNote] = useState('')
@@ -73,6 +76,18 @@ export function SheetEditor({
   const gridRef = useRef<HTMLDivElement>(null)
   const tabsRef = useRef<HTMLDivElement>(null)
   const findCursor = useRef<CellPos | null>(null)
+  const actionsRef = useRef({
+    find: () => {},
+    replace: () => {},
+    undo: () => {},
+    redo: () => {},
+    selectAll: () => {},
+  })
+  useCommand('find', () => actionsRef.current.find())
+  useCommand('replace', () => actionsRef.current.replace())
+  useCommand('undo', () => actionsRef.current.undo())
+  useCommand('redo', () => actionsRef.current.redo())
+  useCommand('selectAll', () => actionsRef.current.selectAll())
   const widthsRef = useRef(widths)
 
   sheetsRef.current = sheets
@@ -246,17 +261,6 @@ export function SheetEditor({
       event.preventDefault()
       setAnchor({ r: 0, c: 0 })
       setHead({ r: rowCount - 1, c: colCount - 1 })
-      return
-    }
-    if (mod && key.toLowerCase() === 'z') {
-      event.preventDefault()
-      if (event.shiftKey) redo()
-      else undo()
-      return
-    }
-    if (mod && key.toLowerCase() === 'y') {
-      event.preventDefault()
-      redo()
       return
     }
     if (mod && (key.toLowerCase() === 'c' || key.toLowerCase() === 'x' || key.toLowerCase() === 'v')) return
@@ -446,16 +450,6 @@ export function SheetEditor({
   }, [])
 
   useEffect(() => {
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'f') return
-      event.preventDefault()
-      setFindOpen(true)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
-
-  useEffect(() => {
     const bar = tabsRef.current
     const current = bar?.querySelector<HTMLElement>('.tab.on')
     if (!bar || !current) return
@@ -587,6 +581,26 @@ export function SheetEditor({
     setFindNote(count ? `已在${where}替换 ${count} 处` : '没有找到')
   }
 
+  actionsRef.current = {
+    find: () => {
+      setFindFocus('query')
+      setFindOpen(true)
+      setFindTick((tick) => tick + 1)
+    },
+    replace: () => {
+      setFindFocus('replace')
+      setFindOpen(true)
+      setFindTick((tick) => tick + 1)
+    },
+    undo,
+    redo,
+    selectAll: () => {
+      commitDraft()
+      setAnchor({ r: 0, c: 0 })
+      setHead({ r: Math.max(0, rowCount - 1), c: Math.max(0, colCount - 1) })
+    },
+  }
+
   const activeRaw = rawAt(anchor)
   const activeComputed = view(anchor.r, anchor.c)
   const unsupported = activeRaw.startsWith('=') && (activeComputed === '#ERR' || activeComputed === '#NAME?' || activeComputed === '#VALUE!')
@@ -629,6 +643,8 @@ export function SheetEditor({
           query={query}
           replacement={replacement}
           note={findNote}
+          focusField={findFocus}
+          focusTick={findTick}
           onQuery={(value) => {
             findCursor.current = null
             setQuery(value)
@@ -675,7 +691,14 @@ export function SheetEditor({
         </button>
         <button type="button" className="tool" onClick={undo}>撤销</button>
         <button type="button" className="tool" onClick={redo}>重做</button>
-        <button type="button" className="tool" onClick={() => setFindOpen((open) => !open)}>
+        <button
+          type="button"
+          className="tool"
+          onClick={() => {
+            if (findOpen) setFindOpen(false)
+            else actionsRef.current.find()
+          }}
+        >
           查找
         </button>
         <span className="grow" />

@@ -16,6 +16,7 @@ export function Home({
   onNewSlide,
   onOpenRecent,
   onForget,
+  onSettings,
 }: {
   dragging: boolean
   recents: RecentItem[]
@@ -28,6 +29,7 @@ export function Home({
   onNewSlide: () => void
   onOpenRecent: (item: RecentItem) => void
   onForget: (id: string) => void
+  onSettings: () => void
 }) {
   return (
     <div className={dragging ? 'home dragging' : 'home'}>
@@ -92,7 +94,12 @@ export function Home({
           </section>
         )}
         <footer>
-          <p>三种格式都可以新建空白，或浏览本机打开已有文件。不联网，不上传。</p>
+          <p>
+            <button type="button" className="ghost" onClick={onSettings}>
+              设置
+            </button>
+          </p>
+          <p>三种格式都可以新建空白，或浏览本机打开已有文件。不联网，不上传。v0.1.2</p>
           <p>
             官网{' '}
             <a href="https://www.youyacao.com" target="_blank" rel="noreferrer">

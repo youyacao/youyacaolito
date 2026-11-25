@@ -29,4 +29,8 @@ contextBridge.exposeInMainWorld('litoDesktop', {
       return ''
     }
   },
+  cacheInfo: () => ipcRenderer.invoke('lito:cache-info'),
+  setCacheDir: (dir) => ipcRenderer.invoke('lito:set-cache-dir', dir),
+  pickDirectory: () => ipcRenderer.invoke('lito:pick-directory'),
+  relaunch: () => ipcRenderer.invoke('lito:relaunch'),
 })

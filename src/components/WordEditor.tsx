@@ -1,5 +1,6 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type ReactNode, type RefObject } from 'react'
+import { memo, useCallback, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type ReactNode, type RefObject } from 'react'
 import { FindBar } from './FindBar'
+import { useCommand } from '../lib/commands'
 import { downloadBlob } from '../lib/download'
 import { replaceLiteral } from '../lib/find'
 import { pageToPdf, pageToPng } from '../lib/word-export'
@@ -24,6 +25,8 @@ export function WordEditor({
   const [count, setCount] = useState(0)
   const [exporting, setExporting] = useState<'png' | 'pdf' | null>(null)
   const [findOpen, setFindOpen] = useState(false)
+  const [findFocus, setFindFocus] = useState<'query' | 'replace'>('query')
+  const [findTick, setFindTick] = useState(0)
   const [query, setQuery] = useState('')
   const [replacement, setReplacement] = useState('')
   const [findNote, setFindNote] = useState('')
@@ -66,15 +69,19 @@ export function WordEditor({
     mark()
   }
 
-  useEffect(() => {
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'f') return
-      event.preventDefault()
-      setFindOpen(true)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  const openFind = (field: 'query' | 'replace') => {
+    setFindFocus(field)
+    setFindOpen(true)
+    setFindTick((tick) => tick + 1)
+  }
+  useCommand('find', () => openFind('query'))
+  useCommand('replace', () => openFind('replace'))
+  useCommand('undo', () => command('undo'))
+  useCommand('redo', () => command('redo'))
+  useCommand('bold', () => command('bold'))
+  useCommand('italic', () => command('italic'))
+  useCommand('underline', () => command('underline'))
+  useCommand('selectAll', () => command('selectAll'))
 
   const onFindKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
@@ -220,7 +227,7 @@ export function WordEditor({
           重做
         </Tool>
         <span className="sep" />
-        <Tool label="查找和替换" onClick={() => setFindOpen((open) => !open)}>
+        <Tool label="查找和替换" onClick={() => (findOpen ? setFindOpen(false) : openFind('query'))}>
           查找
         </Tool>
         <span className="sep" />
@@ -240,6 +247,8 @@ export function WordEditor({
           query={query}
           replacement={replacement}
           note={findNote}
+          focusField={findFocus}
+          focusTick={findTick}
           onQuery={(value) => {
             findAt.current = -1
             setQuery(value)

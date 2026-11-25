@@ -1,6 +1,48 @@
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron')
 const fs = require('fs/promises')
+const fsSync = require('fs')
 const path = require('path')
+
+function settingsFile() {
+  return path.join(app.getPath('appData'), 'YouyacaoLito', 'settings.json')
+}
+
+function readAppSettings() {
+  try {
+    const raw = JSON.parse(fsSync.readFileSync(settingsFile(), 'utf8'))
+    return raw && typeof raw === 'object' ? raw : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeAppSettings(next) {
+  const file = settingsFile()
+  fsSync.mkdirSync(path.dirname(file), { recursive: true })
+  fsSync.writeFileSync(file, JSON.stringify(next, null, 2))
+}
+
+function usableDir(dir) {
+  if (typeof dir !== 'string') return ''
+  const trimmed = dir.trim()
+  if (!trimmed || !path.isAbsolute(trimmed) || /^[a-zA-Z]:$/.test(trimmed)) return ''
+  return trimmed
+}
+
+const defaultSessionDir = app.getPath('sessionData')
+const bootCache = usableDir(readAppSettings().cacheDir)
+if (bootCache) {
+  try {
+    fsSync.mkdirSync(bootCache, { recursive: true })
+    const existing = fsSync.existsSync(bootCache) ? fsSync.statSync(bootCache) : null
+    if (!existing || existing.isDirectory()) {
+      app.setPath('sessionData', bootCache)
+      app.commandLine.appendSwitch('disk-cache-dir', path.join(bootCache, 'Cache'))
+    }
+  } catch {
+    // Keep the default cache if the chosen folder cannot be used yet.
+  }
+}
 
 const OPEN_FILTERS = [
   { name: '办公文件', extensions: ['doc', 'docx', 'xlsx', 'xls', 'csv', 'ppt', 'pptx'] },
@@ -136,6 +178,49 @@ async function readPath(filePath) {
   if (data.length > 80 * 1024 * 1024) throw new Error('文件超过 80MB，这一版先不打开。')
   return fileResult(filePath, data)
 }
+
+ipcMain.handle('lito:cache-info', () => ({
+  cacheDir: usableDir(readAppSettings().cacheDir),
+  activeDir: app.getPath('sessionData'),
+  defaultDir: defaultSessionDir,
+}))
+
+ipcMain.handle('lito:set-cache-dir', async (_event, dir) => {
+  const settings = readAppSettings()
+  const next = typeof dir === 'string' ? dir.trim() : ''
+  if (!next) {
+    delete settings.cacheDir
+    writeAppSettings(settings)
+    return { cacheDir: '', activeDir: app.getPath('sessionData'), defaultDir: defaultSessionDir }
+  }
+  const target = usableDir(next)
+  if (!target) throw new Error('请选择一个完整的文件夹路径。')
+  if (fsSync.existsSync(target) && !fsSync.statSync(target).isDirectory()) {
+    throw new Error('这个路径是文件，请选择文件夹。')
+  }
+  try {
+    fsSync.mkdirSync(target, { recursive: true })
+  } catch {
+    throw new Error('这个文件夹无法创建，请换一个路径。')
+  }
+  settings.cacheDir = target
+  writeAppSettings(settings)
+  return { cacheDir: target, activeDir: app.getPath('sessionData'), defaultDir: defaultSessionDir }
+})
+
+ipcMain.handle('lito:pick-directory', async () => {
+  const result = await dialog.showOpenDialog({
+    title: '选择缓存文件夹',
+    properties: ['openDirectory', 'createDirectory'],
+  })
+  if (result.canceled || !result.filePaths[0]) return null
+  return result.filePaths[0]
+})
+
+ipcMain.handle('lito:relaunch', () => {
+  app.relaunch()
+  app.exit(0)
+})
 
 ipcMain.handle('lito:take-launch-file', () => {
   const file = pendingFile

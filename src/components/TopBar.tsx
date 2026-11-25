@@ -5,14 +5,20 @@ export function TopBar({
   name,
   dirty,
   kind,
+  saveLabel,
+  saveAsLabel,
   onBack,
+  onSettings,
   onSave,
   onSaveAs,
 }: {
   name: string
   dirty: boolean
   kind: Kind
+  saveLabel: string
+  saveAsLabel: string
   onBack: () => void
+  onSettings: () => void
   onSave: () => void
   onSaveAs: () => void
 }) {
@@ -28,10 +34,13 @@ export function TopBar({
       </div>
       <span className="kind-pill">{KIND_META[kind].label}</span>
       <span className="grow" />
-      <button type="button" className="ghost" onClick={onSaveAs} title="另存为 (Ctrl+Shift+S)">
+      <button type="button" className="ghost" onClick={onSettings}>
+        设置
+      </button>
+      <button type="button" className="ghost" onClick={onSaveAs} title={`另存为 (${saveAsLabel})`}>
         另存为
       </button>
-      <button type="button" className="primary" onClick={onSave} title="保存 (Ctrl+S)">
+      <button type="button" className="primary" onClick={onSave} title={`保存 (${saveLabel})`}>
         保存
       </button>
     </header>

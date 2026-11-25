@@ -22,6 +22,10 @@ export type LitoDesktop = {
   takeLaunchFile: () => Promise<string | null>
   onOpenPath: (callback: () => void) => () => void
   pathForFile: (file: File) => string
+  cacheInfo: () => Promise<{ cacheDir: string; activeDir: string; defaultDir: string }>
+  setCacheDir: (dir: string) => Promise<{ cacheDir: string; activeDir: string; defaultDir: string }>
+  pickDirectory: () => Promise<string | null>
+  relaunch: () => Promise<void>
 }
 
 type StoredRecent = {

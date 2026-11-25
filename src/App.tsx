@@ -5,7 +5,10 @@ import { SheetEditor } from './components/SheetEditor'
 import { TopBar } from './components/TopBar'
 import { WordEditor } from './components/WordEditor'
 import { forgetDesktop, listDesktopRecent, rememberDesktop } from './lib/desktop'
+import { Settings } from './components/Settings'
+import { runCommand } from './lib/commands'
 import { createSheet, createSlide, createWord, openArrayBuffer } from './lib/files'
+import { actionForEvent, isShortcutCapture, loadShortcuts, subscribeShortcuts } from './lib/shortcuts'
 import { encryptXlsx, WorkbookPasswordError } from './lib/office-crypto'
 import { KIND_META, ensureExt, type Kind } from './lib/kind'
 import { fileFromRecent, forget, listRecent, remember, type RecentItem } from './lib/recent'
@@ -56,6 +59,8 @@ export function App() {
   const [dragging, setDragging] = useState(false)
 const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
   const [recents, setRecents] = useState<RecentItem[]>([])
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [shortcuts, setShortcuts] = useState(loadShortcuts)
   const [canRemember, setCanRemember] = useState(
     () => typeof window.litoDesktop !== 'undefined' || typeof window.showOpenFilePicker === 'function',
   )
@@ -113,18 +118,51 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
   }, [toast])
 
   useEffect(() => {
+    return subscribeShortcuts(() => setShortcuts(loadShortcuts()))
+  }, [])
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || busyRef.current) return
-      const key = event.key.toLowerCase()
-      if (key === 'o') {
+      if (busyRef.current || isShortcutCapture()) return
+      const action = actionForEvent(event)
+      if (!action) return
+      if (action === 'open') {
         event.preventDefault()
+        event.stopPropagation()
         openRef.current()
-      } else if (key === 'n' && !docRef.current) {
+        return
+      }
+      if (action === 'new') {
         event.preventDefault()
-        confirmIfDirty(() => setDoc(createWord()))
-      } else if (key === 's' && docRef.current) {
+        event.stopPropagation()
+        const kind = docRef.current?.kind
+        confirmIfDirty(() => {
+          if (kind === 'sheet') setDoc(createSheet())
+          else if (kind === 'slide') {
+            setBusy('正在准备演示文稿…')
+            void createSlide()
+              .then(setDoc)
+              .catch((err) => setError(messageOf(err)))
+              .finally(() => setBusy(null))
+          } else setDoc(createWord())
+        })
+        return
+      }
+      if ((action === 'save' || action === 'saveAs') && docRef.current) {
         event.preventDefault()
-        saveRef.current(event.shiftKey)
+        event.stopPropagation()
+        saveRef.current(action === 'saveAs')
+        return
+      }
+      if (action === 'print') {
+        event.preventDefault()
+        event.stopPropagation()
+        window.print()
+        return
+      }
+      if (runCommand(action)) {
+        event.preventDefault()
+        event.stopPropagation()
       }
     }
     const onUnload = (event: BeforeUnloadEvent) => {
@@ -132,10 +170,10 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
       event.preventDefault()
       event.returnValue = ''
     }
-    window.addEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
     window.addEventListener('beforeunload', onUnload)
     return () => {
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('beforeunload', onUnload)
     }
   }, [])
@@ -349,7 +387,10 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
             name={doc.name}
             dirty={doc.dirty}
             kind={doc.kind}
+            saveLabel={shortcuts.save}
+            saveAsLabel={shortcuts.saveAs}
             onBack={() => confirmIfDirty(() => setDoc(null))}
+            onSettings={() => setSettingsOpen(true)}
             onSave={() => {
               void save(false)
             }}
@@ -418,6 +459,7 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
             })
           }
           onOpenRecent={openRecent}
+          onSettings={() => setSettingsOpen(true)}
           onForget={(id) => {
             if (window.litoDesktop) {
               forgetDesktop(id)
@@ -468,6 +510,7 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
           }}
         />
       )}
+      {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} />}
       {leave && (
         <div className="modal-back" role="dialog" aria-modal="true" aria-label="未保存的修改">
           <div className="modal">
