@@ -5,18 +5,23 @@ const sharp = require('sharp')
 const root = path.join(__dirname, '..')
 const sizes = [16, 24, 32, 48, 64, 128, 256]
 const icons = [
-  ['src/img/logo.png', 'build/icon.ico', 'public/favicon.png'],
-  ['src/img/word.png', 'build/word.ico'],
-  ['src/img/excel.png', 'build/excel.ico'],
-  ['src/img/ppt.png', 'build/ppt.ico'],
+  ['src/img/logo.png', 'build/icon.ico', 'public/favicon.png', false],
+  ['src/img/wordtask.png', 'build/word.ico', '', true],
+  ['src/img/exceltask.png', 'build/excel.ico', '', true],
+  ['src/img/ppttask.png', 'build/ppt.ico', '', true],
 ]
 
-async function rgba(file, size) {
-  return sharp(path.join(root, file))
+async function rgba(file, size, punchBlack) {
+  const pixels = await sharp(path.join(root, file))
     .resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
     .ensureAlpha()
     .raw()
     .toBuffer()
+  if (!punchBlack) return pixels
+  for (let index = 0; index < pixels.length; index += 4) {
+    if (pixels[index] < 28 && pixels[index + 1] < 28 && pixels[index + 2] < 28) pixels[index + 3] = 0
+  }
+  return pixels
 }
 
 function dib(size, pixels) {
@@ -64,9 +69,9 @@ function ico(images) {
 async function main() {
   fs.mkdirSync(path.join(root, 'build'), { recursive: true })
   fs.mkdirSync(path.join(root, 'public'), { recursive: true })
-  for (const [source, target, favicon] of icons) {
+  for (const [source, target, favicon, punchBlack] of icons) {
     const images = []
-    for (const size of sizes) images.push({ size, data: dib(size, await rgba(source, size)) })
+    for (const size of sizes) images.push({ size, data: dib(size, await rgba(source, size, punchBlack)) })
     const out = path.join(root, target)
     fs.writeFileSync(out, ico(images))
     if (favicon) {

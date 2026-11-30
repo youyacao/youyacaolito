@@ -1,19 +1,24 @@
-import { useLayoutEffect, useRef, useState, type MutableRefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type MutableRefObject } from 'react'
+import { flushSync } from 'react-dom'
 import { FindBar } from './FindBar'
 import { useCommand } from '../lib/commands'
+import { downloadBlob } from '../lib/download'
 import { replaceLiteral } from '../lib/find'
-import { addSlide, addTextBox, deleteSlide, normalizeSlideText, savePpt, setShapeText, type Deck, type ShapeModel } from '../lib/ppt'
+import { addSlide, addTextBox, deleteSlide, normalizeSlideText, savePpt, setShapeText, type Deck, type ShapeModel, type SlideModel } from '../lib/ppt'
+import { canvasesToImages, canvasesToPdf, paintWatermark, renderSlide } from '../lib/slide-export'
 import type { EditorApi } from '../types'
 
 type Snap = { buffer: ArrayBuffer; deck: Deck; index: number }
 
 export function PptEditor({
+  name,
   initialBuffer,
   initialDeck,
   apiRef,
   onDirty,
   onError,
 }: {
+  name: string
   initialBuffer: ArrayBuffer
   initialDeck: Deck
   apiRef: MutableRefObject<EditorApi>
@@ -31,6 +36,12 @@ export function PptEditor({
   const [query, setQuery] = useState('')
   const [replacement, setReplacement] = useState('')
   const [findNote, setFindNote] = useState('')
+  const [exportKind, setExportKind] = useState<'pdf' | 'jpg' | 'png' | null>(null)
+  const [useMark, setUseMark] = useState(false)
+  const [mark, setMark] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const [exportNote, setExportNote] = useState('')
+  const [exportIndex, setExportIndex] = useState<number | null>(null)
   const bufferRef = useRef(buffer)
   const deckRef = useRef(deck)
   const indexRef = useRef(index)
@@ -38,6 +49,7 @@ export function PptEditor({
   const redoRef = useRef<Snap[]>([])
   const burstRef = useRef<string | null>(null)
   const frameRef = useRef<HTMLDivElement>(null)
+  const exportRef = useRef<HTMLDivElement>(null)
   const findAt = useRef(-1)
 
   bufferRef.current = buffer
@@ -246,6 +258,45 @@ export function PptEditor({
     setFindNote(`已替换 ${count} 处`)
   }
 
+  async function runExport(event: FormEvent) {
+    event.preventDefault()
+    const kind = exportKind
+    if (!kind || exporting) return
+    const text = useMark ? mark.trim() : ''
+    if (useMark && !text) {
+      setExportNote('请输入水印文字。')
+      return
+    }
+    setExporting(true)
+    try {
+      const canvases: HTMLCanvasElement[] = []
+      const slides = deckRef.current.slides
+      for (let itemIndex = 0; itemIndex < slides.length; itemIndex += 1) {
+        await new Promise<void>((resolve) => {
+          flushSync(() => setExportIndex(itemIndex))
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        })
+        const node = exportRef.current
+        if (!node) throw new Error('没有可导出的幻灯片。')
+        const canvas = await renderSlide(node)
+        if (text) paintWatermark(canvas, text)
+        canvases.push(canvas)
+      }
+      const base = name.replace(/\.[^.\\/]+$/, '') || '演示文稿'
+      if (kind === 'pdf') downloadBlob(await canvasesToPdf(canvases), `${base}.pdf`)
+      else {
+        const packed = await canvasesToImages(canvases, kind, base)
+        downloadBlob(packed.blob, packed.filename)
+      }
+      setExportKind(null)
+    } catch (error) {
+      onError(error instanceof Error ? error.message : '导出失败')
+    } finally {
+      setExporting(false)
+      setExportIndex(null)
+    }
+  }
+
   useCommand('find', () => openFind('query'))
   useCommand('replace', () => openFind('replace'))
   useCommand('undo', undo)
@@ -287,6 +338,15 @@ export function PptEditor({
         </button>
         <button type="button" className="tool" onClick={() => (findOpen ? setFindOpen(false) : openFind('query'))}>
           查找
+        </button>
+        <button type="button" className="tool" disabled={busy || exporting} onClick={() => { setExportNote(''); setExportKind('pdf') }}>
+          导出 PDF
+        </button>
+        <button type="button" className="tool" disabled={busy || exporting} onClick={() => { setExportNote(''); setExportKind('jpg') }}>
+          导出 JPG
+        </button>
+        <button type="button" className="tool" disabled={busy || exporting} onClick={() => { setExportNote(''); setExportKind('png') }}>
+          导出 PNG
         </button>
         <span className="grow" />
         <span className="quiet">直接点文字即可修改，版式和图片会留下来</span>
@@ -382,11 +442,101 @@ export function PptEditor({
           )}
         </div>
       </div>
+      {exportIndex !== null && deck.slides[exportIndex] && (
+        <div className="export-host" aria-hidden="true">
+          <div ref={exportRef}>
+            <SlideFace slide={deck.slides[exportIndex]} width={deck.width} height={deck.height} />
+          </div>
+        </div>
+      )}
+      {exportKind && (
+        <div className="modal-back">
+          <form className="modal" onSubmit={(event) => void runExport(event)}>
+            <h2>{exportKind === 'pdf' ? '导出 PDF' : exportKind === 'jpg' ? '导出 JPG' : '导出 PNG'}</h2>
+            <p>加水印不收费。可以填写文字水印，也可以不勾选，直接无水印导出。多页时，JPG 和 PNG 会按页打包成一个压缩包。</p>
+            <label className="check-row">
+              <input type="checkbox" checked={useMark} disabled={exporting} onChange={(event) => setUseMark(event.target.checked)} />
+              添加文字水印
+            </label>
+            {useMark && (
+              <input
+                className="secret"
+                placeholder="水印文字"
+                value={mark}
+                disabled={exporting}
+                onChange={(event) => {
+                  setMark(event.target.value)
+                  setExportNote('')
+                }}
+              />
+            )}
+            {exportNote && <p className="warn">{exportNote}</p>}
+            <div className="modal-actions">
+              <button type="button" className="ghost" disabled={exporting} onClick={() => setExportKind(null)}>
+                取消
+              </button>
+              <button type="submit" className="primary" disabled={exporting}>
+                {exporting ? '正在导出…' : '导出'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
       <footer className="status">
         <span>第 {deck.slides.length ? index + 1 : 0} / {deck.slides.length} 页</span>
       </footer>
     </div>
   )
+}
+
+function SlideFace({ slide, width, height }: { slide: SlideModel; width: number; height: number }) {
+  return (
+    <div className="slide export-slide" style={{ width, height, background: slide.bg || '#ffffff' }}>
+      {slide.draws.map((item, drawIndex) => {
+        if (item.kind === 'image') {
+          const image = slide.images[item.index]
+          if (!image?.src) return null
+          return (
+            <img
+              key={`img-${drawIndex}`}
+              className="slide-img"
+              alt=""
+              src={image.src}
+              style={{ left: image.x, top: image.y, width: image.w, height: image.h }}
+            />
+          )
+        }
+        const shape = slide.shapes[item.index]
+        if (!shape) return null
+        return (
+          <div key={`shape-${item.index}`} className="shape" style={shapeStyle(shape)}>
+            {shape.text}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function shapeStyle(shape: ShapeModel): CSSProperties {
+  const padTop =
+    shape.valign === 'mid'
+      ? Math.max(6, (shape.h - shape.fontPx * 1.35) / 2)
+      : shape.valign === 'bottom'
+        ? Math.max(6, shape.h - shape.fontPx * 1.5 - 8)
+        : 6
+  return {
+    left: shape.x,
+    top: shape.y,
+    width: shape.w,
+    height: shape.h,
+    fontSize: shape.fontPx,
+    color: shape.color,
+    background: shape.fill ?? 'transparent',
+    fontWeight: shape.bold ? 700 : 400,
+    textAlign: shape.align,
+    paddingTop: padTop,
+  }
 }
 
 function ShapeView({

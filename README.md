@@ -45,7 +45,7 @@ Word、Excel、PPT 都可以用 Ctrl+F 查找，Ctrl+H 替换。首页和编辑�
 
 ## 开始使用
 
-安装包在 `release/YouyacaoLito-Setup-0.1.2.exe`。双击后先看到安装说明：
+安装包在 `release/YouyacaoLito-Setup-0.1.3.exe`。双击后先看到安装说明：
 
 - 成都市一颗优雅草科技有限公司
 - 官网 [www.youyacao.com](https://www.youyacao.com)
@@ -117,7 +117,7 @@ npm install
 npm run dev       # 本机预览，仅监听 127.0.0.1:5173
 npm test          # 格式读写测试
 npm run build     # 类型检查并生成 dist
-npm run dist:win  # 生成 Windows 安装包 release/YouyacaoLito-Setup-0.1.2.exe
+npm run dist:win  # 生成 Windows 安装包 release/YouyacaoLito-Setup-0.1.3.exe
 ```
 
 | 目录 | 内容 |

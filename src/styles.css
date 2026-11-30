@@ -220,6 +220,9 @@ button:disabled { cursor: default; opacity: 0.45; }
 .modal p { margin: 0; line-height: 1.6; color: var(--muted); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .modal .warn { margin-top: 8px; color: var(--danger); }
+.check-row { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.export-host { position: fixed; left: -16000px; top: 0; pointer-events: none; }
+.export-slide { position: relative; box-shadow: none; }
 .secret {
   width: 100%; height: 38px; margin-top: 14px; padding: 0 10px;
   border: 1px solid var(--line); border-radius: 8px; background: white;
@@ -239,7 +242,7 @@ button:disabled { cursor: default; opacity: 0.45; }
 }
 
 @media print {
-  .top, .toolbar, .status, .sheet-tabs, .sheet-tools, .formula-bar, .findbar, .hint, .film, .toast, .busy, .modal-back { display: none !important; }
+  .top, .toolbar, .status, .sheet-tabs, .sheet-tools, .formula-bar, .findbar, .hint, .film, .toast, .busy, .modal-back, .export-host { display: none !important; }
   .word-scroll, .stage { overflow: visible; padding: 0; }
   .page, .slide { box-shadow: none; border: 0; }
   .ppt-body { display: block; }

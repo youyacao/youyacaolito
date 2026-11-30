@@ -112,6 +112,10 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
   }, [])
 
   useEffect(() => {
+    void window.litoDesktop?.setTaskIcon(doc?.kind ?? 'home')
+  }, [doc?.kind])
+
+  useEffect(() => {
     if (!toast) return
     const timer = window.setTimeout(() => setToast(null), 2600)
     return () => window.clearTimeout(timer)
@@ -420,6 +424,7 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
           {doc.kind === 'slide' && doc.deck && doc.slideBuffer && (
             <PptEditor
               key={doc.id}
+              name={doc.name}
               initialBuffer={doc.slideBuffer}
               initialDeck={doc.deck}
               apiRef={apiRef}

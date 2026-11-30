@@ -1,7 +1,7 @@
 {
   "name": "youyacaolito",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
   "description": "纯本地、无广告的轻量办公三件套，打开和编辑 Word、Excel、PPT。",
   "author": "成都市一颗优雅草科技有限公司",
@@ -59,6 +59,12 @@
       "package.json"
     ],
     "asar": true,
+    "extraResources": [
+      { "from": "build/icon.ico", "to": "icons/icon.ico" },
+      { "from": "build/word.ico", "to": "icons/word.ico" },
+      { "from": "build/excel.ico", "to": "icons/excel.ico" },
+      { "from": "build/ppt.ico", "to": "icons/ppt.ico" }
+    ],
     "npmRebuild": false,
     "win": {
       "target": [

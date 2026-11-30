@@ -75,6 +75,45 @@ function deliverFile(filePath) {
 
 app.setAppUserModelId('com.youyacao.lito')
 
+const TASK_ICONS = {
+  home: { file: 'icon.ico', appId: 'com.youyacao.lito' },
+  word: { file: 'word.ico', appId: 'com.youyacao.lito.word' },
+  sheet: { file: 'excel.ico', appId: 'com.youyacao.lito.sheet' },
+  slide: { file: 'ppt.ico', appId: 'com.youyacao.lito.slide' },
+}
+
+function taskIconPath(file) {
+  const packed = path.join(process.resourcesPath, 'icons', file)
+  const dev = path.join(__dirname, '..', 'build', file)
+  if (fsSync.existsSync(packed)) return packed
+  if (fsSync.existsSync(dev)) return dev
+  return ''
+}
+
+function applyTaskIcon(kind) {
+  if (!mainWindow) return
+  const spec = TASK_ICONS[kind] || TASK_ICONS.home
+  const icon = taskIconPath(spec.file)
+  if (!icon) return
+  try {
+    mainWindow.setIcon(icon)
+  } catch {
+    // A missing or unreadable icon should not stop the window.
+  }
+  if (process.platform === 'win32') {
+    try {
+      mainWindow.setAppDetails({
+        appId: spec.appId,
+        appIconPath: icon,
+        appIconIndex: 0,
+        relaunchDisplayName: '优雅草 Lito',
+      })
+    } catch {
+      // Older Windows builds can ignore a live taskbar icon change.
+    }
+  }
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1280,
@@ -105,6 +144,7 @@ function createWindow() {
   })
   win.loadFile(path.join(__dirname, '../dist/index.html'))
   mainWindow = win
+  applyTaskIcon('home')
   return win
 }
 
@@ -220,6 +260,10 @@ ipcMain.handle('lito:pick-directory', async () => {
 ipcMain.handle('lito:relaunch', () => {
   app.relaunch()
   app.exit(0)
+})
+
+ipcMain.handle('lito:set-task-icon', (_event, kind) => {
+  applyTaskIcon(kind)
 })
 
 ipcMain.handle('lito:take-launch-file', () => {
