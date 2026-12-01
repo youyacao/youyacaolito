@@ -26,8 +26,15 @@
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x1000, i 0, i 0)'
 !macroend
 
+!macro litoQuoteOpenCommand FILECLASS
+  WriteRegStr SHELL_CONTEXT "Software\Classes\${FILECLASS}\shell\open\command" "" `"$appExe" "%1"`
+!macroend
+
 !macro customInstall
   !insertmacro litoAddContextMenu
+  !insertmacro litoQuoteOpenCommand "YouyacaoLito.Word"
+  !insertmacro litoQuoteOpenCommand "YouyacaoLito.Excel"
+  !insertmacro litoQuoteOpenCommand "YouyacaoLito.PowerPoint"
 !macroend
 
 !macro customUnInstall

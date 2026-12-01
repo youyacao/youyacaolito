@@ -112,8 +112,8 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
   }, [])
 
   useEffect(() => {
-    void window.litoDesktop?.setTaskIcon(doc?.kind ?? 'home')
-  }, [doc?.kind])
+    void window.litoDesktop?.setTaskIcon(doc?.kind ?? 'home', doc?.desktopPath || '')
+  }, [doc?.kind, doc?.desktopPath])
 
   useEffect(() => {
     if (!toast) return

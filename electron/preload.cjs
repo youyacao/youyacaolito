@@ -33,5 +33,5 @@ contextBridge.exposeInMainWorld('litoDesktop', {
   setCacheDir: (dir) => ipcRenderer.invoke('lito:set-cache-dir', dir),
   pickDirectory: () => ipcRenderer.invoke('lito:pick-directory'),
   relaunch: () => ipcRenderer.invoke('lito:relaunch'),
-  setTaskIcon: (kind) => ipcRenderer.invoke('lito:set-task-icon', kind),
+  setTaskIcon: (kind, filePath) => ipcRenderer.invoke('lito:set-task-icon', kind, filePath || ''),
 })

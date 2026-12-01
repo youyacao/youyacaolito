@@ -52,34 +52,57 @@ const OPEN_FILTERS = [
 ]
 
 const OPEN_EXT = /\.(doc|docx|xls|xlsx|csv|ppt|pptx)$/i
-
-const gotLock = app.requestSingleInstanceLock()
-if (!gotLock) app.quit()
-
-let mainWindow = null
-let pendingFile = ''
+const APP_ID = 'com.youyacao.lito'
 
 function fileFromArgv(argv) {
-  for (const arg of argv.slice(1)) {
-    if (!arg || arg.startsWith('-')) continue
-    if (OPEN_EXT.test(arg)) return arg
+  for (const raw of argv.slice(1)) {
+    if (!raw || raw.startsWith('-')) continue
+    const arg = raw.trim().replace(/^"(.*)"$/, '$1')
+    if (OPEN_EXT.test(arg)) return path.resolve(arg)
   }
   return ''
+}
+
+function fileFromLaunch(argv, data) {
+  const given = data && typeof data.file === 'string' ? data.file.trim().replace(/^"(.*)"$/, '$1') : ''
+  if (given && OPEN_EXT.test(given)) return path.resolve(given)
+  return fileFromArgv(argv)
 }
 
 function deliverFile(filePath) {
   if (!filePath) return
   pendingFile = filePath
-  if (mainWindow && !mainWindow.webContents.isLoading()) mainWindow.webContents.send('lito:open-path')
+  const send = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('lito:open-path')
+  }
+  if (!mainWindow) return
+  if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send)
+  else send()
 }
+
+const startupFile = fileFromArgv(process.argv)
+const gotLock = app.requestSingleInstanceLock({ file: startupFile })
+if (!gotLock) app.quit()
+
+let mainWindow = null
+let pendingFile = startupFile
+
+app.on('second-instance', (_event, argv, _cwd, data) => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  }
+  deliverFile(fileFromLaunch(argv, data))
+})
 
 app.setAppUserModelId('com.youyacao.lito')
 
 const TASK_ICONS = {
-  home: { file: 'icon.ico', appId: 'com.youyacao.lito' },
-  word: { file: 'word.ico', appId: 'com.youyacao.lito.word' },
-  sheet: { file: 'excel.ico', appId: 'com.youyacao.lito.sheet' },
-  slide: { file: 'ppt.ico', appId: 'com.youyacao.lito.slide' },
+  home: 'icon.ico',
+  word: 'word.ico',
+  sheet: 'excel.ico',
+  slide: 'ppt.ico',
 }
 
 function taskIconPath(file) {
@@ -90,27 +113,29 @@ function taskIconPath(file) {
   return ''
 }
 
-function applyTaskIcon(kind) {
+function applyTaskIcon(kind, filePath) {
   if (!mainWindow) return
-  const spec = TASK_ICONS[kind] || TASK_ICONS.home
-  const icon = taskIconPath(spec.file)
-  if (!icon) return
-  try {
-    mainWindow.setIcon(icon)
-  } catch {
-    // A missing or unreadable icon should not stop the window.
-  }
-  if (process.platform === 'win32') {
+  const icon = taskIconPath(TASK_ICONS[kind] || TASK_ICONS.home)
+  if (icon) {
     try {
-      mainWindow.setAppDetails({
-        appId: spec.appId,
-        appIconPath: icon,
-        appIconIndex: 0,
-        relaunchDisplayName: '优雅草 Lito',
-      })
+      mainWindow.setIcon(icon)
     } catch {
-      // Older Windows builds can ignore a live taskbar icon change.
+      // A missing or unreadable icon should not stop the window.
     }
+  }
+  if (process.platform !== 'win32') return
+  const opened = typeof filePath === 'string' && path.isAbsolute(filePath) ? filePath : ''
+  const details = {
+    appId: APP_ID,
+    appIconIndex: 0,
+    relaunchDisplayName: '优雅草 Lito',
+    relaunchCommand: opened ? `"${process.execPath}" "${opened}"` : `"${process.execPath}"`,
+  }
+  if (icon) details.appIconPath = icon
+  try {
+    mainWindow.setAppDetails(details)
+  } catch {
+    // Older Windows builds can ignore a live taskbar icon change.
   }
 }
 
@@ -262,8 +287,8 @@ ipcMain.handle('lito:relaunch', () => {
   app.exit(0)
 })
 
-ipcMain.handle('lito:set-task-icon', (_event, kind) => {
-  applyTaskIcon(kind)
+ipcMain.handle('lito:set-task-icon', (_event, kind, filePath) => {
+  applyTaskIcon(kind, filePath)
 })
 
 ipcMain.handle('lito:take-launch-file', () => {
@@ -274,13 +299,7 @@ ipcMain.handle('lito:take-launch-file', () => {
 
 app.whenReady().then(() => {
   if (!gotLock) return
-  pendingFile = fileFromArgv(process.argv)
-  const win = createWindow()
-  app.on('second-instance', (_event, argv) => {
-    if (win.isMinimized()) win.restore()
-    win.focus()
-    deliverFile(fileFromArgv(argv))
-  })
+  createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

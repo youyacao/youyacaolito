@@ -26,7 +26,7 @@ export type LitoDesktop = {
   setCacheDir: (dir: string) => Promise<{ cacheDir: string; activeDir: string; defaultDir: string }>
   pickDirectory: () => Promise<string | null>
   relaunch: () => Promise<void>
-  setTaskIcon: (kind: Kind | 'home') => Promise<void>
+  setTaskIcon: (kind: Kind | 'home', filePath?: string) => Promise<void>
 }
 
 type StoredRecent = {
