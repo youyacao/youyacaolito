@@ -39,6 +39,7 @@ export type Deck = {
 }
 
 type ImageRef = { embed: string; x: number; y: number; w: number; h: number }
+type PxBox = { x: number; y: number; w: number; h: number }
 type Rel = { id: string; type: string; target: string }
 type TextSpan = {
   name: string
@@ -187,19 +188,24 @@ async function parseSlide(zip: JSZip, path: string, width: number, height: numbe
   const xml = await mustText(zip, path)
   const runs = textsFrom(xml)
   const doc = parseXml(xml)
-  const built = doc ? tryBuild(doc, runs, width, height) : null
+  const layout = await readLayout(zip, path)
+  const built = doc ? tryBuild(doc, runs, width, height, layout.placeholders) : null
   const imageRefs = built ? built.imageRefs : doc ? collectImages(doc) : []
   const degraded = degradedModel(runs, width, height)
   const shapes = built ? built.shapes : degraded.shapes
-  const imageDraws: DrawItem[] = imageRefs.map((_, index) => ({ kind: 'image', index }))
-  const draws = built ? built.draws : [...imageDraws, ...degraded.draws]
+  const ownImages = await loadImages(zip, path, imageRefs)
+  const images = [...layout.images, ...ownImages]
+  const shift = (item: DrawItem): DrawItem =>
+    item.kind === 'image' ? { kind: 'image', index: item.index + layout.images.length } : item
+  const ownDraws = built ? built.draws.map(shift) : [...imageRefs.map((_, index) => shift({ kind: 'image', index })), ...degraded.draws]
+  const draws = [...layout.images.map((_, index) => ({ kind: 'image' as const, index })), ...ownDraws]
   return {
     path,
     bg: await resolveBg(zip, path, xml),
     runs,
     originalRuns: runs.slice(),
     shapes,
-    images: await loadImages(zip, path, imageRefs),
+    images,
     draws,
   }
 }
@@ -209,6 +215,7 @@ function tryBuild(
   runs: string[],
   width: number,
   height: number,
+  placeholders: Map<string, PxBox>,
 ): { shapes: ShapeModel[]; draws: DrawItem[]; imageRefs: ImageRef[] } | null {
   const domTexts = domRunTexts(doc)
   if (domTexts.length !== runs.length || domTexts.some((text, index) => text !== runs[index])) return null
@@ -219,12 +226,13 @@ function tryBuild(
   let mismatch = false
   walk(doc.documentElement, (el) => {
     if (mismatch) return
-    if (ln(el) === 'pic') {
+    if (isPicture(el)) {
       const ref = imageRefOf(el)
-      if (!ref) return
-      draws.push({ kind: 'image', index: imageRefs.length })
-      imageRefs.push(ref)
-      return
+      if (ref) {
+        draws.push({ kind: 'image', index: imageRefs.length })
+        imageRefs.push(ref)
+      }
+      if (ln(el) === 'pic') return
     }
     if (!TEXT_SHAPES.has(ln(el))) return
     const paras = paragraphsOf(el)
@@ -235,7 +243,7 @@ function tryBuild(
       return
     }
     draws.push({ kind: 'shape', index: shapes.length })
-    shapes.push(makeShape(el, paras, cursor, width, height, shapes.length))
+    shapes.push(makeShape(el, paras, cursor, width, height, shapes.length, placeholders))
     cursor += flat.length
   })
   if (mismatch || cursor !== runs.length) return null
@@ -275,16 +283,25 @@ function makeShape(
   width: number,
   height: number,
   stack: number,
+  placeholders: Map<string, PxBox>,
 ): ShapeModel {
   const box = absoluteBox(el)
-  let x = box.found ? emuToPx(box.x) : 48
-  let y = box.found ? emuToPx(box.y) : 36 + stack * 64
-  let w = box.found ? emuToPx(box.w) : Math.max(160, width - 96)
-  let h = box.found ? emuToPx(box.h) : 56
+  const key = phKey(el)
+  const inherited = !box.found && key ? placeholders.get(key) : undefined
+  let x = inherited?.x ?? 48
+  let y = inherited?.y ?? 36 + stack * 64
+  let w = inherited?.w ?? Math.max(160, width - 96)
+  let h = inherited?.h ?? 56
+  if (box.found) {
+    x = emuToPx(box.x)
+    y = emuToPx(box.y)
+    w = emuToPx(box.w)
+    h = emuToPx(box.h)
+  }
   if (w < 32) w = Math.min(Math.max(width - 32, 120), 640)
   if (h < 24) h = 40
-  if (x < -40 || x > width - 8) x = 48
-  if (y < -40 || y > height - 8) y = 36 + stack * 64
+  if (!inherited && (x < -40 || x > width - 8)) x = 48
+  if (!inherited && (y < -40 || y > height - 8)) y = 36 + stack * 64
   const text = combine(paras)
   return {
     text,
@@ -332,11 +349,47 @@ function paragraphsOf(shape: Element): string[][] {
 function collectImages(doc: Document): ImageRef[] {
   const refs: ImageRef[] = []
   walk(doc.documentElement, (el) => {
-    if (ln(el) !== 'pic') return
+    if (!isPicture(el)) return
     const ref = imageRefOf(el)
     if (ref) refs.push(ref)
   })
   return refs
+}
+
+function isPicture(el: Element): boolean {
+  if (ln(el) === 'pic') return true
+  return (ln(el) === 'sp' || ln(el) === 'cxnsp') && !!findOwned(el, 'blip')
+}
+
+function phKey(el: Element): string | null {
+  const ph = findOwned(el, 'ph')
+  if (!ph) return null
+  return `${ph.getAttribute('type') || 'obj'}|${ph.getAttribute('idx') || '0'}`
+}
+
+async function readLayout(zip: JSZip, slidePath: string): Promise<{ placeholders: Map<string, PxBox>; images: ImageModel[] }> {
+  const placeholders = new Map<string, PxBox>()
+  const rels = parseRels((await optionalText(zip, relsPathFor(slidePath))) ?? '')
+  const layout = relBySuffix(rels, '/slideLayout')
+  if (!layout) return { placeholders, images: [] }
+  const layoutPath = resolvePart(slidePath, layout.target)
+  const xml = await optionalText(zip, layoutPath)
+  const doc = xml ? parseXml(xml) : null
+  if (!doc) return { placeholders, images: [] }
+  const refs: ImageRef[] = []
+  walk(doc.documentElement, (el) => {
+    if (isPicture(el)) {
+      const ref = imageRefOf(el)
+      if (ref) refs.push(ref)
+    }
+    if (!TEXT_SHAPES.has(ln(el))) return
+    const key = phKey(el)
+    if (!key) return
+    const box = absoluteBox(el)
+    if (!box.found) return
+    placeholders.set(key, { x: emuToPx(box.x), y: emuToPx(box.y), w: emuToPx(box.w), h: emuToPx(box.h) })
+  })
+  return { placeholders, images: await loadImages(zip, layoutPath, refs) }
 }
 
 function imageRefOf(pic: Element): ImageRef | null {

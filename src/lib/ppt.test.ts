@@ -146,6 +146,93 @@ describe('presentations', () => {
     expect(boxed.deck.slides[0].shapes.some((shape) => shape.text === '新文本')).toBe(true)
   })
 
+  it('inherits placeholder boxes and paints layout and shape pictures', async () => {
+    const zip = new JSZip()
+    zip.file(
+      'ppt/presentation.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:presentation xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:sldSz cx="12192000" cy="6858000"/>
+  <p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst>
+</p:presentation>`,
+    )
+    zip.file(
+      'ppt/_rels/presentation.xml.rels',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+</Relationships>`,
+    )
+    zip.file(
+      'ppt/slides/slide1.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:spTree>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="ctrTitle" idx="14"/></p:nvPr></p:nvSpPr>
+      <p:spPr/>
+      <p:txBody><a:bodyPr/><a:p><a:r><a:t>版式标题</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="3" name="Banner"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr>
+        <a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="6858000"/></a:xfrm>
+        <a:blipFill><a:blip r:embed="rId2"/></a:blipFill>
+      </p:spPr>
+      <p:txBody><a:bodyPr/><a:p><a:r><a:t>侧栏</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+  </p:spTree></p:cSld>
+</p:sld>`,
+    )
+    zip.file(
+      'ppt/slides/_rels/slide1.xml.rels',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/banner.png"/>
+</Relationships>`,
+    )
+    zip.file(
+      'ppt/slideLayouts/slideLayout1.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:spTree>
+    <p:pic>
+      <p:nvPicPr><p:cNvPr id="4" name="Background"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+      <p:blipFill><a:blip r:embed="rId1"/></p:blipFill>
+      <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="6858000"/></a:xfrm></p:spPr>
+    </p:pic>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="5" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="ctrTitle" idx="14"/></p:nvPr></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="1015999" y="1892296"/><a:ext cx="7404098" cy="2095503"/></a:xfrm></p:spPr>
+      <p:txBody><a:bodyPr/><a:p><a:r><a:t>提示</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+  </p:spTree></p:cSld>
+</p:sldLayout>`,
+    )
+    zip.file(
+      'ppt/slideLayouts/_rels/slideLayout1.xml.rels',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/bg.png"/>
+</Relationships>`,
+    )
+    zip.file('ppt/media/bg.png', PNG, { base64: true })
+    zip.file('ppt/media/banner.png', PNG, { base64: true })
+    const deck = await parsePpt(await zip.generateAsync({ type: 'arraybuffer' }))
+    const title = deck.slides[0].shapes.find((shape) => shape.text === '版式标题')
+    expect(title?.x).toBeCloseTo(106.7, 0)
+    expect(title?.y).toBeCloseTo(198.7, 0)
+    expect(title?.w).toBeCloseTo(777.3, 0)
+    expect(title?.h).toBeCloseTo(220, 0)
+    expect(deck.slides[0].images).toHaveLength(2)
+    expect(deck.slides[0].images[0].w).toBeCloseTo(1280, 0)
+    expect(deck.slides[0].images[0].h).toBeCloseTo(720, 0)
+    expect(deck.slides[0].images[1].w).toBeCloseTo(192, 0)
+    expect(deck.slides[0].images.every((image) => image.src.startsWith('data:image/png'))).toBe(true)
+    expect(deck.slides[0].draws[0]).toEqual({ kind: 'image', index: 0 })
+  })
+
   it('creates a blank deck that can be edited', async () => {
     const blank = await blankPptx()
     const deck = await parsePpt(blank)

@@ -28,7 +28,7 @@ describe('encrypted workbooks', () => {
 })
 
 async function workbook(): Promise<ArrayBuffer> {
-  const blob = sheetsToBlob([
+  const blob = await sheetsToBlob([
     {
       name: '工作表1',
       rows: [

@@ -13,8 +13,11 @@ import {
   getCell,
   insertCol,
   insertRow,
+  lookKey,
+  paintLooks,
   pasteBlock,
   setCell,
+  shiftLooks,
   viewSize,
   type SheetTab,
 } from '../lib/grid'
@@ -62,6 +65,8 @@ export function SheetEditor({
   const [replacement, setReplacement] = useState('')
   const [findNote, setFindNote] = useState('')
   const [findScope, setFindScope] = useState<'sheet' | 'book'>('sheet')
+  const [fillChoice, setFillChoice] = useState('#f6e7c1')
+  const [inkChoice, setInkChoice] = useState('#8c2f2f')
 
   const sheetsRef = useRef(sheets)
   const activeRef = useRef(active)
@@ -242,6 +247,15 @@ export function SheetEditor({
     replaceSheets(sheetsRef.current.map((item, index) => (index === tab ? { ...item, rows: cleared } : item)))
   }
 
+  function paintSelection(patch: { fill?: string | null; color?: string | null }) {
+    const range = norm(anchorRef.current, headRef.current)
+    mutateActive((item) => {
+      const styles = paintLooks(item.styles, range.r1, range.c1, range.r2, range.c2, patch)
+      if (styles === item.styles) return item
+      return { ...item, styles }
+    })
+  }
+
   function mutateActive(change: (item: SheetTab) => SheetTab) {
     const base = commitDraft()
     const tab = activeRef.current
@@ -408,7 +422,7 @@ export function SheetEditor({
   }
 
   apiRef.current = {
-    getBlob: () => Promise.resolve(sheetsToBlob(commitDraft())),
+    getBlob: () => sheetsToBlob(commitDraft()),
   }
 
   useEffect(() => {
@@ -677,17 +691,38 @@ export function SheetEditor({
       )}
       {unsupported && <p className="hint">此公式将原样保存，Excel 打开后仍会计算。</p>}
       <div className="sheet-tools">
-        <button type="button" className="tool" onClick={() => mutateActive((item) => ({ ...item, rows: insertRow(item.rows, anchor.r), rowCount: item.rowCount + 1 }))}>
+        <button type="button" className="tool" onClick={() => mutateActive((item) => ({ ...item, rows: insertRow(item.rows, anchor.r), rowCount: item.rowCount + 1, styles: shiftLooks(item.styles, 'row', anchor.r, 1) }))}>
           插入行
         </button>
-        <button type="button" className="tool" onClick={() => mutateActive((item) => item.rowCount <= 1 ? item : { ...item, rows: deleteRow(item.rows, anchor.r), rowCount: item.rowCount - 1 })}>
+        <button type="button" className="tool" onClick={() => mutateActive((item) => item.rowCount <= 1 ? item : { ...item, rows: deleteRow(item.rows, anchor.r), rowCount: item.rowCount - 1, styles: shiftLooks(item.styles, 'row', anchor.r, -1) })}>
           删除行
         </button>
-        <button type="button" className="tool" onClick={() => mutateActive((item) => ({ ...item, rows: insertCol(item.rows, anchor.c), colCount: item.colCount + 1 }))}>
+        <button type="button" className="tool" onClick={() => mutateActive((item) => ({ ...item, rows: insertCol(item.rows, anchor.c), colCount: item.colCount + 1, styles: shiftLooks(item.styles, 'col', anchor.c, 1) }))}>
           插入列
         </button>
-        <button type="button" className="tool" onClick={() => mutateActive((item) => item.colCount <= 1 ? item : { ...item, rows: deleteCol(item.rows, anchor.c), colCount: item.colCount - 1 })}>
+        <button type="button" className="tool" onClick={() => mutateActive((item) => item.colCount <= 1 ? item : { ...item, rows: deleteCol(item.rows, anchor.c), colCount: item.colCount - 1, styles: shiftLooks(item.styles, 'col', anchor.c, -1) })}>
           删除列
+        </button>
+        <span className="sep" />
+        <label className="color-tool">
+          背景
+          <input type="color" aria-label="背景色" value={fillChoice} onChange={(event) => setFillChoice(event.target.value)} />
+        </label>
+        <button type="button" className="tool" onClick={() => paintSelection({ fill: fillChoice })}>
+          填充背景
+        </button>
+        <button type="button" className="tool" onClick={() => paintSelection({ fill: null })}>
+          清除背景
+        </button>
+        <label className="color-tool">
+          文字
+          <input type="color" aria-label="文字颜色" value={inkChoice} onChange={(event) => setInkChoice(event.target.value)} />
+        </label>
+        <button type="button" className="tool" onClick={() => paintSelection({ color: inkChoice })}>
+          文字改色
+        </button>
+        <button type="button" className="tool" onClick={() => paintSelection({ color: null })}>
+          清除文字色
         </button>
         <button type="button" className="tool" onClick={undo}>撤销</button>
         <button type="button" className="tool" onClick={redo}>重做</button>
@@ -799,11 +834,12 @@ export function SheetEditor({
                     const numeric = !live && isNumeric(raw, computed)
                     const selected = r >= box.r1 && r <= box.r2 && c >= box.c1 && c <= box.c2
                     const current = anchor.r === r && anchor.c === c
+                    const look = sheet?.styles?.[lookKey(r, c)]
                     return (
                       <div
                         key={c}
                         className={current ? 'cell active' : selected ? 'cell range' : 'cell'}
-                        style={{ width: colWidth(c) }}
+                        style={{ width: colWidth(c), background: look?.fill, color: look?.color }}
                         onMouseDown={(event) => onCellMouseDown(r, c, event)}
                         onMouseEnter={() => {
                           if (dragging && !editRef.current) setHead({ r, c })

@@ -1,7 +1,8 @@
 import * as XLSX from 'xlsx'
 import { createGridView, isFormulaError } from './formula'
-import { cleanSheetName, trimRows, viewSize, type SheetTab } from './grid'
+import { cleanSheetName, trimRows, viewSize, type CellLooks, type SheetTab } from './grid'
 import { decryptXlsx, isEncryptedXlsx } from './office-crypto'
+import { readLooks, stampLooks } from './sheet-style'
 
 const MAX_ROW = 50000
 const MAX_COL = 300
@@ -14,13 +15,15 @@ export async function readSheets(buffer: ArrayBuffer, filename: string, password
       ? XLSX.read(decodeCsv(source), { type: 'string', cellFormula: true, cellDates: true })
       : XLSX.read(new Uint8Array(source), { type: 'array', cellFormula: true, cellDates: true })
   if (!book.SheetNames.length) return [emptyTab('工作表1')]
-  return book.SheetNames.map((name) => {
+  const looks = ext === 'csv' ? [] : await readLooks(source.slice(0))
+  return book.SheetNames.map((name, index) => {
     const rows = sheetToRows(book.Sheets[name])
-    return { name, rows, ...viewSize(rows) }
+    const styles = looks[index]
+    return { name, rows, ...sized(rows, styles), ...(styles ? { styles } : {}) }
   })
 }
 
-export function sheetsToBlob(sheets: SheetTab[]): Blob {
+export async function sheetsToBlob(sheets: SheetTab[]): Promise<Blob> {
   const book = XLSX.utils.book_new()
   const used: string[] = []
   const source = sheets.length ? sheets : [emptyTab('工作表1')]
@@ -30,7 +33,10 @@ export function sheetsToBlob(sheets: SheetTab[]): Blob {
     XLSX.utils.book_append_sheet(book, rowsToSheet(sheet.rows), name)
   })
   const out = XLSX.write(book, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer
-  return new Blob([out], {
+  const styled = source.some((sheet) => sheet.styles && Object.keys(sheet.styles).length)
+    ? await stampLooks(out, source)
+    : out
+  return new Blob([styled], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   })
 }
@@ -63,6 +69,22 @@ export function rowsToCsv(rows: string[][]): string {
     lines.push(cells.join(','))
   }
   return `\uFEFF${lines.join('\r\n')}`
+}
+
+function sized(rows: string[][], styles?: CellLooks): { rowCount: number; colCount: number } {
+  const base = viewSize(rows)
+  let maxR = -1
+  let maxC = -1
+  for (const key of Object.keys(styles ?? {})) {
+    const [r, c] = key.split(':').map(Number)
+    if (Number.isInteger(r)) maxR = Math.max(maxR, r)
+    if (Number.isInteger(c)) maxC = Math.max(maxC, c)
+  }
+  if (maxR < 0) return base
+  return {
+    rowCount: Math.max(base.rowCount, maxR + 1),
+    colCount: Math.max(base.colCount, maxC + 1),
+  }
 }
 
 function emptyTab(name: string): SheetTab {

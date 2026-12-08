@@ -61,6 +61,22 @@ describe('word documents', () => {
     expect(html).toMatch(/font-size:\s*22pt/)
   })
 
+  it('writes left, center, right and justified paragraphs', async () => {
+    const blob = await htmlToDocx(
+      '<h1 style="text-align:center">居中标题</h1><p align="right">靠右</p><p style="text-align:justify">两端</p><p style="text-align:left">靠左</p>',
+      '对齐.docx',
+    )
+    const xml = await documentXml(blob)
+    expect(xml).toContain('w:val="center"')
+    expect(xml).toContain('w:val="right"')
+    expect(xml).toContain('w:val="both"')
+    expect(xml).toContain('w:val="left"')
+    const html = await docxToHtml(await blob.arrayBuffer())
+    expect(html).toMatch(/text-align:\s*center/)
+    expect(html).toMatch(/text-align:\s*right/)
+    expect(html).toMatch(/text-align:\s*justify/)
+  })
+
   it('reads a document it wrote', async () => {
     const blob = await htmlToDocx('<h1>往返</h1><p>本地编辑</p>', '往返.docx')
     const html = await docxToHtml(await blob.arrayBuffer())

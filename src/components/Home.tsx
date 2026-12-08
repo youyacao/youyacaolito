@@ -99,7 +99,7 @@ export function Home({
               设置
             </button>
           </p>
-          <p>三种格式都可以新建空白，或浏览本机打开已有文件。不联网，不上传。v0.1.3</p>
+          <p>三种格式都可以新建空白，或浏览本机打开已有文件。不联网，不上传。v0.1.4</p>
           <p>
             官网{' '}
             <a href="https://www.youyacao.com" target="_blank" rel="noreferrer">

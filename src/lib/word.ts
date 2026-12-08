@@ -436,7 +436,7 @@ function emitBlock(el: HTMLElement, out: Block[], olRefs: Map<Element, string>) 
   }
   const children: ParagraphChild[] = []
   collectInline(el, {}, children)
-  out.push(paragraphFor(tag, children))
+  out.push(paragraphFor(tag, children, alignmentOf(el)))
 }
 
 function emitList(
@@ -451,10 +451,11 @@ function emitList(
     const children: ParagraphChild[] = []
     collectInline(li, {}, children)
     const content = children.length ? children : [new TextRun('')]
+    const alignment = alignmentOf(li as HTMLElement)
     if (ordered && ref) {
-      out.push(new Paragraph({ numbering: { reference: ref, level: 0 }, children: content }))
+      out.push(new Paragraph({ numbering: { reference: ref, level: 0 }, alignment, children: content }))
     } else {
-      out.push(new Paragraph({ bullet: { level: 0 }, children: content }))
+      out.push(new Paragraph({ bullet: { level: 0 }, alignment, children: content }))
     }
     for (const child of [...li.children]) {
       if (child.tagName === 'UL') emitList(child, out, false, null, olRefs)
@@ -505,18 +506,27 @@ function tableRows(table: Element): Element[] {
   return rows
 }
 
-function paragraphFor(tag: string, children: ParagraphChild[]): Paragraph {
+function paragraphFor(tag: string, children: ParagraphChild[], alignment?: (typeof AlignmentType)[keyof typeof AlignmentType]): Paragraph {
   const content = children.length ? children : [new TextRun('')]
   if (tag === 'H1') {
-    return new Paragraph({ heading: HeadingLevel.HEADING_1, spacing: { before: 200, after: 160 }, children: content })
+    return new Paragraph({ heading: HeadingLevel.HEADING_1, alignment, spacing: { before: 200, after: 160 }, children: content })
   }
   if (tag === 'H2') {
-    return new Paragraph({ heading: HeadingLevel.HEADING_2, spacing: { before: 160, after: 120 }, children: content })
+    return new Paragraph({ heading: HeadingLevel.HEADING_2, alignment, spacing: { before: 160, after: 120 }, children: content })
   }
   if (tag === 'H3' || tag === 'H4' || tag === 'H5' || tag === 'H6') {
-    return new Paragraph({ heading: HeadingLevel.HEADING_3, spacing: { before: 120, after: 80 }, children: content })
+    return new Paragraph({ heading: HeadingLevel.HEADING_3, alignment, spacing: { before: 120, after: 80 }, children: content })
   }
-  return new Paragraph({ spacing: { after: 160 }, children: content })
+  return new Paragraph({ alignment, spacing: { after: 160 }, children: content })
+}
+
+function alignmentOf(el: HTMLElement): (typeof AlignmentType)[keyof typeof AlignmentType] | undefined {
+  const raw = `${el.style?.textAlign || ''} ${el.getAttribute?.('align') || ''}`.toLowerCase()
+  if (raw.includes('center')) return AlignmentType.CENTER
+  if (raw.includes('justify')) return AlignmentType.BOTH
+  if (raw.includes('right') || raw.includes('end')) return AlignmentType.RIGHT
+  if (raw.includes('left') || raw.includes('start')) return AlignmentType.LEFT
+  return undefined
 }
 
 function collectInline(el: Element, marks: Marks, out: ParagraphChild[]) {

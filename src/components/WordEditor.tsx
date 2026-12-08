@@ -210,6 +210,19 @@ export function WordEditor({
           正文
         </Tool>
         <span className="sep" />
+        <Tool label="左对齐" onClick={() => command('justifyLeft')}>
+          左对齐
+        </Tool>
+        <Tool label="居中" onClick={() => command('justifyCenter')}>
+          居中
+        </Tool>
+        <Tool label="右对齐" onClick={() => command('justifyRight')}>
+          右对齐
+        </Tool>
+        <Tool label="两端对齐" onClick={() => command('justifyFull')}>
+          两端对齐
+        </Tool>
+        <span className="sep" />
         <Tool label="项目符号" onClick={() => command('insertUnorderedList')}>
           列表
         </Tool>
@@ -273,7 +286,7 @@ export function WordEditor({
       </div>
       <footer className="status">
         <span>{count} 字</span>
-        <span>标题、对齐和字号会按原文显示，也可以导出 PNG 或 PDF</span>
+        <span>可以设置左对齐、居中、右对齐和两端对齐，保存后仍然保留</span>
       </footer>
     </div>
   )

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanSheetName, deleteRow, getCell, insertRow, pasteBlock, setCell, viewSize } from './grid'
+import { cleanSheetName, deleteRow, getCell, insertRow, paintLooks, pasteBlock, setCell, shiftLooks, viewSize } from './grid'
 
 describe('grid edits', () => {
   it('sets and trims cells', () => {
@@ -24,6 +24,17 @@ describe('grid edits', () => {
     expect(getCell(pasted.rows, 1, 1)).toBe('2')
     expect(pasted.height).toBe(2)
     expect(pasted.width).toBe(2)
+  })
+
+  it('paints a range and shifts it with rows', () => {
+    const painted = paintLooks(undefined, 0, 0, 0, 1, { fill: '#F6E7C1', color: '#8C2F2F' })
+    expect(painted?.['0:0']).toEqual({ fill: '#F6E7C1', color: '#8C2F2F' })
+    expect(painted?.['0:1']?.fill).toBe('#F6E7C1')
+    const shifted = shiftLooks(painted, 'row', 0, 1)
+    expect(shifted?.['1:0']?.color).toBe('#8C2F2F')
+    expect(shifted?.['0:0']).toBeUndefined()
+    const cleared = paintLooks(shifted, 1, 0, 1, 0, { fill: null, color: null })
+    expect(cleared?.['1:0']).toBeUndefined()
   })
 
   it('sizes an empty sheet and cleans names', () => {

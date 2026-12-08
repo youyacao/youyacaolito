@@ -1,8 +1,12 @@
+export type CellLook = { fill?: string; color?: string }
+export type CellLooks = Record<string, CellLook>
+
 export type SheetTab = {
   name: string
   rows: string[][]
   rowCount: number
   colCount: number
+  styles?: CellLooks
 }
 
 export function getCell(rows: string[][], r: number, c: number): string {
@@ -137,12 +141,85 @@ export function cleanSheetName(name: string, others: string[]): string {
   return next
 }
 
+export function lookKey(r: number, c: number): string {
+  return `${r}:${c}`
+}
+
+export function paintLooks(
+  styles: CellLooks | undefined,
+  r1: number,
+  c1: number,
+  r2: number,
+  c2: number,
+  patch: { fill?: string | null; color?: string | null },
+): CellLooks | undefined {
+  const next: CellLooks = { ...(styles ?? {}) }
+  let changed = false
+  const top = Math.min(r1, r2)
+  const bottom = Math.max(r1, r2)
+  const left = Math.min(c1, c2)
+  const right = Math.max(c1, c2)
+  for (let r = top; r <= bottom; r++) {
+    for (let c = left; c <= right; c++) {
+      const key = lookKey(r, c)
+      const prev = next[key] ?? {}
+      const look: CellLook = { ...prev }
+      if (patch.fill !== undefined) {
+        if (patch.fill) look.fill = patch.fill
+        else delete look.fill
+      }
+      if (patch.color !== undefined) {
+        if (patch.color) look.color = patch.color
+        else delete look.color
+      }
+      if (!look.fill && !look.color) {
+        if (next[key]) {
+          delete next[key]
+          changed = true
+        }
+        continue
+      }
+      if (prev.fill !== look.fill || prev.color !== look.color) changed = true
+      next[key] = look
+    }
+  }
+  if (!changed) return styles
+  return Object.keys(next).length ? next : undefined
+}
+
+export function shiftLooks(
+  styles: CellLooks | undefined,
+  axis: 'row' | 'col',
+  index: number,
+  delta: 1 | -1,
+): CellLooks | undefined {
+  if (!styles) return styles
+  const next: CellLooks = {}
+  let changed = false
+  for (const [key, look] of Object.entries(styles)) {
+    const [r, c] = key.split(':').map(Number)
+    const value = axis === 'row' ? r : c
+    if (delta < 0 && value === index) {
+      changed = true
+      continue
+    }
+    const shifted = value >= index ? value + delta : value
+    const nr = axis === 'row' ? shifted : r
+    const nc = axis === 'col' ? shifted : c
+    if (nr !== r || nc !== c) changed = true
+    next[lookKey(nr, nc)] = look
+  }
+  if (!changed) return styles
+  return Object.keys(next).length ? next : undefined
+}
+
 export function cloneSheets(sheets: SheetTab[]): SheetTab[] {
   return sheets.map((sheet) => ({
     name: sheet.name,
     rowCount: sheet.rowCount,
     colCount: sheet.colCount,
     rows: sheet.rows.map((row) => row.slice()),
+    styles: sheet.styles ? { ...sheet.styles } : undefined,
   }))
 }
 
