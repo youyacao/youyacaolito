@@ -1,6 +1,7 @@
 import { blankSheet, type SheetTab } from './grid'
 import { ensureExt, type Kind } from './kind'
 import { isEncryptedXlsx } from './office-crypto'
+import { pptOleToPptx } from './ppt-ole'
 import { blankPptx, parsePpt, type Deck } from './ppt'
 import { readSheets } from './sheetio'
 import type { OpenDoc } from '../types'
@@ -71,7 +72,10 @@ export async function openArrayBuffer(
         sheetPassword: locked ? password : undefined,
       }
     }
-    return { id, kind, name: nextName, handle, dirty: false, slideBuffer: buffer, deck: await parsePpt(buffer) }
+    const legacy = lower.endsWith('.ppt') && !zipBytes(buffer)
+    const slideBuffer = legacy ? await pptOleToPptx(buffer) : buffer
+    const slideName = lower.endsWith('.ppt') ? ensureExt(name.replace(/\.[^.]+$/, ''), '.pptx') : nextName
+    return { id, kind, name: slideName, handle, dirty: false, slideBuffer, deck: await parsePpt(slideBuffer) }
   } catch (err) {
     if (err instanceof Error && /[\u4e00-\u9fff]/.test(err.message)) throw err
     throw new Error(fallbackMessage(kind))
@@ -86,7 +90,10 @@ function detectKind(name: string, buffer: ArrayBuffer): Kind {
   if (ext === 'docm') throw new Error('带宏的 Word 还不能直接打开，请先另存为 .docx。')
   if (ext === 'pptm') throw new Error('带宏的演示文稿还不能直接打开，请先另存为 .pptx。')
   if (ext === 'xlsm' || ext === 'xltm') throw new Error('带宏的表格还不能直接打开，请先另存为 .xlsx。')
-  if (ext === 'ppt') throw new Error('旧版 .ppt 还不能直接编辑，请先另存为 .pptx。')
+  if (ext === 'ppt') {
+    if (!zip && !ole) throw new Error('这个演示文稿打不开，可能已损坏。')
+    return 'slide'
+  }
   if (ext === 'doc') {
     if (!zip && !ole) throw new Error('这个 Word 文件打不开，可能已损坏或已加密。')
     return 'word'
@@ -104,13 +111,18 @@ function detectKind(name: string, buffer: ArrayBuffer): Kind {
     return 'sheet'
   }
   if (ext === 'xls' || ext === 'csv') return 'sheet'
-  throw new Error('请打开 Word（.doc / .docx）、表格（.xlsx / .xls / .csv）或演示文稿（.pptx）。')
+  throw new Error('请打开 Word（.doc / .docx）、表格（.xlsx / .xls / .csv）或演示文稿（.ppt / .pptx）。')
+}
+
+function zipBytes(buffer: ArrayBuffer): boolean {
+  const head = new Uint8Array(buffer.slice(0, 2))
+  return head[0] === 0x50 && head[1] === 0x4b
 }
 
 function fallbackMessage(kind: Kind): string {
   if (kind === 'word') return '这个 Word 文件打不开，可能已损坏，或不是 .doc / .docx。'
   if (kind === 'sheet') return '这个表格打不开，可能已损坏。'
-  return '这个演示文稿打不开，可能已损坏，或不是 .pptx。'
+  return '这个演示文稿打不开，可能已损坏，或不是 .ppt / .pptx。'
 }
 
 export type { SheetTab, Deck }

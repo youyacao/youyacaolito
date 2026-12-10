@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } = require('electron')
 const fs = require('fs/promises')
 const fsSync = require('fs')
 const path = require('path')
@@ -52,7 +52,6 @@ const OPEN_FILTERS = [
 ]
 
 const OPEN_EXT = /\.(doc|docx|xls|xlsx|csv|ppt|pptx)$/i
-const APP_ID = 'com.youyacao.lito'
 
 function fileFromArgv(argv) {
   for (const raw of argv.slice(1)) {
@@ -96,13 +95,18 @@ app.on('second-instance', (_event, argv, _cwd, data) => {
   deliverFile(fileFromLaunch(argv, data))
 })
 
-app.setAppUserModelId('com.youyacao.lito')
-
 const TASK_ICONS = {
   home: 'icon.ico',
   word: 'word.ico',
   sheet: 'excel.ico',
   slide: 'ppt.ico',
+}
+
+const TASK_IDS = {
+  home: 'com.youyacao.lito',
+  word: 'com.youyacao.lito.word',
+  sheet: 'com.youyacao.lito.sheet',
+  slide: 'com.youyacao.lito.slide',
 }
 
 function taskIconPath(file) {
@@ -114,28 +118,31 @@ function taskIconPath(file) {
 }
 
 function applyTaskIcon(kind, filePath) {
-  if (!mainWindow) return
+  if (!mainWindow || mainWindow.isDestroyed()) return
   const icon = taskIconPath(TASK_ICONS[kind] || TASK_ICONS.home)
-  if (icon) {
+  const appId = TASK_IDS[kind] || TASK_IDS.home
+  if (process.platform === 'win32') {
+    const opened = typeof filePath === 'string' && path.isAbsolute(filePath) ? filePath : ''
+    const details = {
+      appId,
+      appIconIndex: 0,
+      relaunchDisplayName: '优雅草 Lito',
+      relaunchCommand: opened ? `"${process.execPath}" "${opened}"` : `"${process.execPath}"`,
+    }
+    if (icon) details.appIconPath = icon
     try {
-      mainWindow.setIcon(icon)
+      app.setAppUserModelId(appId)
+      mainWindow.setAppDetails(details)
     } catch {
-      // A missing or unreadable icon should not stop the window.
+      // Older Windows builds can ignore a live taskbar icon change.
     }
   }
-  if (process.platform !== 'win32') return
-  const opened = typeof filePath === 'string' && path.isAbsolute(filePath) ? filePath : ''
-  const details = {
-    appId: APP_ID,
-    appIconIndex: 0,
-    relaunchDisplayName: '优雅草 Lito',
-    relaunchCommand: opened ? `"${process.execPath}" "${opened}"` : `"${process.execPath}"`,
-  }
-  if (icon) details.appIconPath = icon
+  if (!icon) return
   try {
-    mainWindow.setAppDetails(details)
+    const image = nativeImage.createFromPath(icon)
+    if (!image.isEmpty()) mainWindow.setIcon(image)
   } catch {
-    // Older Windows builds can ignore a live taskbar icon change.
+    // A missing or unreadable icon should not stop the window.
   }
 }
 
@@ -147,6 +154,7 @@ function createWindow() {
     minHeight: 560,
     show: false,
     title: '优雅草 Lito',
+    icon: taskIconPath('icon.ico') || undefined,
     backgroundColor: '#f3efe6',
     autoHideMenuBar: true,
     webPreferences: {
