@@ -416,8 +416,7 @@ async function loadImages(zip: JSZip, slidePath: string, refs: ImageRef[]): Prom
     const mime = rel ? mimeOf(rel.target) : null
     let src = ''
     if (file && mime) {
-      const base64 = await file.async('base64')
-      if (base64.length <= 12_000_000) src = `data:${mime};base64,${base64}`
+      src = `data:${mime};base64,${await file.async('base64')}`
     }
     images.push({ x: ref.x, y: ref.y, w: ref.w, h: ref.h, src })
   }

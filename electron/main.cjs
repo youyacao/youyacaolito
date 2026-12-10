@@ -248,7 +248,12 @@ ipcMain.handle('lito:save', async (_event, payload) => {
 
 async function readPath(filePath) {
   const data = await fs.readFile(filePath)
-  if (data.length > 80 * 1024 * 1024) throw new Error('文件超过 80MB，这一版先不打开。')
+  const ext = path.extname(filePath).toLowerCase()
+  const slide = ext === '.ppt' || ext === '.pptx'
+  const limit = slide ? 2 * 1024 * 1024 * 1024 : 80 * 1024 * 1024
+  if (data.length > limit) {
+    throw new Error(slide ? '这份演示文稿超过 2GB，这一版先不打开。' : '文件超过 80MB，这一版先不打开。')
+  }
   return fileResult(filePath, data)
 }
 

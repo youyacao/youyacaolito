@@ -21,13 +21,34 @@
 蓝奏云地址
 
 
-https://youyacao.lanzouq.com/iGW134j7naod
+https://youyacao.lanzouq.com/io2SD4j7rsne
 
 
 百度网盘地址：
 
 通过网盘分享的文件：YouyacaoLito-Setup-1.0.5.exe
-链接: https://pan.baidu.com/s/1Nxbu5alJEo74jmn0xU126A?pwd=q99j 提取码: q99j 
+链接: https://pan.baidu.com/s/1nqztILFZrno7hEifBdukpw?pwd=4avr 提取码: 4avr 
+
+
+## 截图
+
+
+## 截图
+
+![](https://qiniudoccun.youyacao.com//youyacaodoc_8d01cf36c33ea2f24d47b7009077876d.png)
+![](https://qiniudoccun.youyacao.com//youyacaodoc_53acf12593c317ff75ae627feb8a85a0.png)
+![](https://qiniudoccun.youyacao.com//youyacaodoc_d418e49d856f431f89f5797abe0d4f19.png)
+![](https://qiniudoccun.youyacao.com//youyacaodoc_f7a3d377d67082c49b95b7567c0c7841.png)
+
+
+![](https://qiniudoccun.youyacao.com//youyacaodoc_63b216239f724a54965ed8b412729258.png)
+![](https://qiniudoccun.youyacao.com//youyacaodoc_43318093bad7305cf3500ac0dd827758.png)
+![](https://qiniudoccun.youyacao.com//youyacaodoc_417514f208a008b5696d63e66a3616f4.png)
+
+
+
+
+
 
 ## 定位
 
@@ -133,7 +154,7 @@ Word、Excel、PPT 都可以用 Ctrl+F 查找，Ctrl+H 替换。首页和编辑�
 - 云同步、账号、广告
 - Word 里较复杂的颜色、文本框、艺术字，打开后再保存不一定和原来完全一致
 - 表格里 Lito 不会计算的公式会显示原公式，并在保存时原样留下，用 Excel 打开后仍由 Excel 计算。插入或删除行列不会改写公式里的单元格引用
-- 超过约 5 万行、300 列或 80MB 的文件会拒绝打开，避免把内容悄悄截断
+- 超过约 5 万行、300 列的表格，以及超过 80MB 的 Word、Excel 会拒绝打开。`.ppt` / `.pptx` 可以超过 80MB，单份上限约 2GB
 - 演示文稿以改文字为主。主题背景有时显示不出来，图片和页面结构会尽量保留
 
 ## 开发

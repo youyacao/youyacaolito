@@ -40,14 +40,27 @@ export async function createSlide(): Promise<OpenDoc> {
   }
 }
 
+const GENERAL_LIMIT = 80 * 1024 * 1024
+const SLIDE_LIMIT = 2 * 1024 * 1024 * 1024
+
+export function openSizeError(kind: Kind, byteLength: number): string | null {
+  if (kind === 'slide') {
+    if (byteLength > SLIDE_LIMIT) return '这份演示文稿超过 2GB，这一版先不打开。'
+    return null
+  }
+  if (byteLength > GENERAL_LIMIT) return '文件超过 80MB，这一版先不打开。'
+  return null
+}
+
 export async function openArrayBuffer(
   name: string,
   buffer: ArrayBuffer,
   handle?: FileSystemFileHandle,
   password?: string,
 ): Promise<OpenDoc> {
-  if (buffer.byteLength > 80 * 1024 * 1024) throw new Error('文件超过 80MB，这一版先不打开。')
   const kind = detectKind(name, buffer)
+  const tooLarge = openSizeError(kind, buffer.byteLength)
+  if (tooLarge) throw new Error(tooLarge)
   const id = crypto.randomUUID()
   const lower = name.toLowerCase()
   const nextName =
