@@ -1,5 +1,17 @@
+/*
+ * Copyright (c) 2026 成都市一颗优雅草科技有限公司
+ * 官方网站: www.youyacao.com
+ *
+ * 作者: 成都市一颗优雅草科技有限公司
+ * 本项目参与组员: 卓伊凡
+ * 卓伊凡抖音号：zhuoivan
+ * 联系邮箱: 422108995@qq.com
+ * 所属企业: 成都市一颗优雅草科技有限公司
+ * 优雅草开源QQ交流群：929353806
+ */
+
 import JSZip from 'jszip'
-import type { CellLooks, SheetTab } from './grid'
+import { SHEET_MAX_COL, SHEET_MAX_ROW, type CellLooks, type SheetTab } from './grid'
 
 const COLS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 
@@ -91,7 +103,7 @@ export async function readLooks(buffer: ArrayBuffer): Promise<Array<CellLooks | 
         const addr = attr(match[1], 'r')
         const pos = addr ? decodeCell(addr) : null
         const xf = xfs[index]
-        if (!pos || !xf) continue
+        if (!pos || !xf || pos.r > SHEET_MAX_ROW || pos.c > SHEET_MAX_COL) continue
         const color = fonts[xf.fontId]
         const fill = fills[xf.fillId]
         if (!color && !fill) continue

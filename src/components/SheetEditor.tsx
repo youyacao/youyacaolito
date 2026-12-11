@@ -1,4 +1,17 @@
+/*
+ * Copyright (c) 2026 成都市一颗优雅草科技有限公司
+ * 官方网站: www.youyacao.com
+ *
+ * 作者: 成都市一颗优雅草科技有限公司
+ * 本项目参与组员: 卓伊凡
+ * 卓伊凡抖音号：zhuoivan
+ * 联系邮箱: 422108995@qq.com
+ * 所属企业: 成都市一颗优雅草科技有限公司
+ * 优雅草开源QQ交流群：929353806
+ */
+
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject } from 'react'
+import { BrandBar } from './BrandBar'
 import { FindBar } from './FindBar'
 import { useCommand } from '../lib/commands'
 import { nextHit, replaceLiteral, searchable, type CellPos } from '../lib/find'
@@ -956,6 +969,7 @@ export function SheetEditor({
       <footer className="status">
         <span className="status-note">{locked ? `${summary} · 有密码，保存后仍然加密` : summary}</span>
       </footer>
+      <BrandBar />
     </div>
   )
 }

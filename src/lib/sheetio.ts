@@ -1,11 +1,20 @@
+/*
+ * Copyright (c) 2026 成都市一颗优雅草科技有限公司
+ * 官方网站: www.youyacao.com
+ *
+ * 作者: 成都市一颗优雅草科技有限公司
+ * 本项目参与组员: 卓伊凡
+ * 卓伊凡抖音号：zhuoivan
+ * 联系邮箱: 422108995@qq.com
+ * 所属企业: 成都市一颗优雅草科技有限公司
+ * 优雅草开源QQ交流群：929353806
+ */
+
 import * as XLSX from 'xlsx'
 import { createGridView, isFormulaError } from './formula'
-import { cleanSheetName, trimRows, viewSize, type CellLooks, type SheetTab } from './grid'
+import { cleanSheetName, SHEET_MAX_COL, SHEET_MAX_ROW, trimRows, viewSize, type CellLooks, type SheetTab } from './grid'
 import { decryptXlsx, isEncryptedXlsx } from './office-crypto'
 import { readLooks, stampLooks } from './sheet-style'
-
-const MAX_ROW = 50000
-const MAX_COL = 300
 
 export async function readSheets(buffer: ArrayBuffer, filename: string, password?: string): Promise<SheetTab[]> {
   const ext = filename.split('.').pop()?.toLowerCase() ?? ''
@@ -93,23 +102,17 @@ function emptyTab(name: string): SheetTab {
 
 function sheetToRows(sheet: XLSX.WorkSheet | undefined): string[][] {
   if (!sheet) return []
-  if (sheet['!ref']) {
-    const range = XLSX.utils.decode_range(sheet['!ref'])
-    if (range.e.r > MAX_ROW || range.e.c > MAX_COL) {
-      throw new Error('这个表格太大（超过 5 万行或 300 列），这一版先不打开。')
-    }
-  }
   const rows: string[][] = []
   for (const key of Object.keys(sheet)) {
     if (key.startsWith('!')) continue
     const pos = XLSX.utils.decode_cell(key)
-    if (pos.r > MAX_ROW || pos.c > MAX_COL) {
-      throw new Error('这个表格太大（超过 5 万行或 300 列），这一版先不打开。')
-    }
+    if (pos.r > SHEET_MAX_ROW || pos.c > SHEET_MAX_COL) continue
+    const text = cellToString(sheet[key] as XLSX.CellObject)
+    if (!text) continue
     while (rows.length <= pos.r) rows.push([])
     const row = rows[pos.r]
     while (row.length <= pos.c) row.push('')
-    row[pos.c] = cellToString(sheet[key] as XLSX.CellObject)
+    row[pos.c] = text
   }
   return trimRows(rows)
 }

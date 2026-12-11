@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 成都市一颗优雅草科技有限公司
+ * 官方网站: www.youyacao.com
+ *
+ * 作者: 成都市一颗优雅草科技有限公司
+ * 本项目参与组员: 卓伊凡
+ * 卓伊凡抖音号：zhuoivan
+ * 联系邮箱: 422108995@qq.com
+ * 所属企业: 成都市一颗优雅草科技有限公司
+ * 优雅草开源QQ交流群：929353806
+ */
+
 const { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } = require('electron')
 const fs = require('fs/promises')
 const fsSync = require('fs')
@@ -68,31 +80,14 @@ function fileFromLaunch(argv, data) {
   return fileFromArgv(argv)
 }
 
-function deliverFile(filePath) {
-  if (!filePath) return
-  pendingFile = filePath
-  const send = () => {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('lito:open-path')
-  }
-  if (!mainWindow) return
-  if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send)
-  else send()
-}
-
 const startupFile = fileFromArgv(process.argv)
 const gotLock = app.requestSingleInstanceLock({ file: startupFile })
 if (!gotLock) app.quit()
 
-let mainWindow = null
-let pendingFile = startupFile
+let windowSeq = 0
 
 app.on('second-instance', (_event, argv, _cwd, data) => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.show()
-    mainWindow.focus()
-  }
-  deliverFile(fileFromLaunch(argv, data))
+  createWindow(fileFromLaunch(argv, data))
 })
 
 const TASK_ICONS = {
@@ -100,13 +95,6 @@ const TASK_ICONS = {
   word: 'word.ico',
   sheet: 'excel.ico',
   slide: 'ppt.ico',
-}
-
-const TASK_IDS = {
-  home: 'com.youyacao.lito',
-  word: 'com.youyacao.lito.word',
-  sheet: 'com.youyacao.lito.sheet',
-  slide: 'com.youyacao.lito.slide',
 }
 
 function taskIconPath(file) {
@@ -117,22 +105,29 @@ function taskIconPath(file) {
   return ''
 }
 
-function applyTaskIcon(kind, filePath) {
-  if (!mainWindow || mainWindow.isDestroyed()) return
+function kindFromPath(filePath) {
+  const ext = path.extname(filePath || '').toLowerCase()
+  if (ext === '.doc' || ext === '.docx') return 'word'
+  if (ext === '.xls' || ext === '.xlsx' || ext === '.csv') return 'sheet'
+  if (ext === '.ppt' || ext === '.pptx') return 'slide'
+  return 'home'
+}
+
+function applyTaskIcon(win, kind, filePath) {
+  if (!win || win.isDestroyed()) return
   const icon = taskIconPath(TASK_ICONS[kind] || TASK_ICONS.home)
-  const appId = TASK_IDS[kind] || TASK_IDS.home
-  if (process.platform === 'win32') {
-    const opened = typeof filePath === 'string' && path.isAbsolute(filePath) ? filePath : ''
+  const opened = typeof filePath === 'string' && path.isAbsolute(filePath) ? filePath : ''
+  win.setTitle(opened ? `${path.basename(opened)} - 优雅草 Lito` : '优雅草 Lito')
+  if (process.platform === 'win32' && win.litoAppId) {
     const details = {
-      appId,
+      appId: win.litoAppId,
       appIconIndex: 0,
       relaunchDisplayName: '优雅草 Lito',
       relaunchCommand: opened ? `"${process.execPath}" "${opened}"` : `"${process.execPath}"`,
     }
     if (icon) details.appIconPath = icon
     try {
-      app.setAppUserModelId(appId)
-      mainWindow.setAppDetails(details)
+      win.setAppDetails(details)
     } catch {
       // Older Windows builds can ignore a live taskbar icon change.
     }
@@ -140,13 +135,13 @@ function applyTaskIcon(kind, filePath) {
   if (!icon) return
   try {
     const image = nativeImage.createFromPath(icon)
-    if (!image.isEmpty()) mainWindow.setIcon(image)
+    if (!image.isEmpty()) win.setIcon(image)
   } catch {
     // A missing or unreadable icon should not stop the window.
   }
 }
 
-function createWindow() {
+function createWindow(filePath = '', blank = '') {
   const win = new BrowserWindow({
     width: 1280,
     height: 840,
@@ -164,8 +159,24 @@ function createWindow() {
       sandbox: true,
     },
   })
+  windowSeq += 1
+  win.litoAppId = `com.youyacao.lito.w${windowSeq}`
+  win.litoFile = typeof filePath === 'string' ? filePath : ''
+  win.litoBlank = blank === 'word' || blank === 'sheet' || blank === 'slide' ? blank : ''
+  win.litoAllowClose = false
+  win.litoCloseArmed = false
   win.removeMenu()
-  win.once('ready-to-show', () => win.show())
+  const initialKind = () => win.litoBlank || kindFromPath(win.litoFile)
+  applyTaskIcon(win, initialKind(), win.litoFile)
+  win.once('ready-to-show', () => {
+    applyTaskIcon(win, initialKind(), win.litoFile)
+    win.show()
+  })
+  win.on('close', (event) => {
+    if (win.litoAllowClose || !win.litoCloseArmed || win.isDestroyed()) return
+    event.preventDefault()
+    if (!win.webContents.isDestroyed()) win.webContents.send('lito:ask-close')
+  })
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url)
     return { action: 'deny' }
@@ -176,9 +187,19 @@ function createWindow() {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url)
   })
   win.loadFile(path.join(__dirname, '../dist/index.html'))
-  mainWindow = win
-  applyTaskIcon('home')
   return win
+}
+
+function windowOf(event) {
+  return BrowserWindow.fromWebContents(event.sender)
+}
+
+function showOpen(win, options) {
+  return win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options)
+}
+
+function showSave(win, options) {
+  return win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options)
 }
 
 function asBuffer(bytes) {
@@ -196,7 +217,7 @@ function fileResult(filePath, data) {
   }
 }
 
-ipcMain.handle('lito:open', async (_event, kind) => {
+function openDialogOptions(kind) {
   const filters =
     kind === 'word'
       ? [OPEN_FILTERS[1]]
@@ -206,13 +227,36 @@ ipcMain.handle('lito:open', async (_event, kind) => {
           ? [OPEN_FILTERS[3]]
           : [OPEN_FILTERS[0]]
   const titles = { word: '打开 Word', sheet: '打开 Excel', slide: '打开 PPT' }
-  const result = await dialog.showOpenDialog({
+  return {
     title: titles[kind] || '打开文件',
-    properties: ['openFile'],
+    properties: ['openFile', 'multiSelections'],
     filters,
-  })
+  }
+}
+
+ipcMain.handle('lito:open', async (event, kind) => {
+  const win = windowOf(event)
+  const result = await showOpen(win, openDialogOptions(kind))
   if (result.canceled || !result.filePaths[0]) return null
   return readPath(result.filePaths[0])
+})
+
+ipcMain.handle('lito:pick-paths', async (event, kind) => {
+  const win = windowOf(event)
+  const result = await showOpen(win, openDialogOptions(kind))
+  if (result.canceled) return []
+  return result.filePaths
+})
+
+ipcMain.handle('lito:open-path-window', (_event, filePath) => {
+  if (typeof filePath !== 'string' || !path.isAbsolute(filePath)) return false
+  createWindow(filePath)
+  return true
+})
+
+ipcMain.handle('lito:open-blank-window', (_event, kind) => {
+  createWindow('', kind)
+  return true
 })
 
 ipcMain.handle('lito:read', async (_event, filePath) => {
@@ -225,7 +269,7 @@ ipcMain.handle('lito:read', async (_event, filePath) => {
   }
 })
 
-ipcMain.handle('lito:save', async (_event, payload) => {
+ipcMain.handle('lito:save', async (event, payload) => {
   const ext = String(payload?.ext || '').toLowerCase()
   const cleanExt = ext.startsWith('.') ? ext.slice(1) : ext
   if (!cleanExt) throw new Error('没有确定要保存的格式。')
@@ -234,7 +278,7 @@ ipcMain.handle('lito:save', async (_event, payload) => {
   const canOverwrite = !payload?.forcePicker && path.isAbsolute(given) && given.toLowerCase().endsWith(`.${cleanExt}`)
   if (canOverwrite) target = given
   if (!target) {
-    const result = await dialog.showSaveDialog({
+    const result = await showSave(windowOf(event), {
       title: '保存文件',
       defaultPath: typeof payload?.name === 'string' ? payload.name : `未命名.${cleanExt}`,
       filters: [{ name: '文件', extensions: [cleanExt] }],
@@ -250,9 +294,11 @@ async function readPath(filePath) {
   const data = await fs.readFile(filePath)
   const ext = path.extname(filePath).toLowerCase()
   const slide = ext === '.ppt' || ext === '.pptx'
-  const limit = slide ? 2 * 1024 * 1024 * 1024 : 80 * 1024 * 1024
+  const sheet = ext === '.xls' || ext === '.xlsx' || ext === '.csv'
+  const limit = slide || sheet ? 2 * 1024 * 1024 * 1024 : 80 * 1024 * 1024
   if (data.length > limit) {
-    throw new Error(slide ? '这份演示文稿超过 2GB，这一版先不打开。' : '文件超过 80MB，这一版先不打开。')
+    const message = slide ? '这份演示文稿超过 2GB，这一版先不打开。' : sheet ? '这份表格超过 2GB，这一版先不打开。' : '文件超过 80MB，这一版先不打开。'
+    throw new Error(message)
   }
   return fileResult(filePath, data)
 }
@@ -286,8 +332,8 @@ ipcMain.handle('lito:set-cache-dir', async (_event, dir) => {
   return { cacheDir: target, activeDir: app.getPath('sessionData'), defaultDir: defaultSessionDir }
 })
 
-ipcMain.handle('lito:pick-directory', async () => {
-  const result = await dialog.showOpenDialog({
+ipcMain.handle('lito:pick-directory', async (event) => {
+  const result = await showOpen(windowOf(event), {
     title: '选择缓存文件夹',
     properties: ['openDirectory', 'createDirectory'],
   })
@@ -300,19 +346,39 @@ ipcMain.handle('lito:relaunch', () => {
   app.exit(0)
 })
 
-ipcMain.handle('lito:set-task-icon', (_event, kind, filePath) => {
-  applyTaskIcon(kind, filePath)
+ipcMain.handle('lito:set-task-icon', (event, kind, filePath) => {
+  applyTaskIcon(windowOf(event), kind, filePath)
 })
 
-ipcMain.handle('lito:take-launch-file', () => {
-  const file = pendingFile
-  pendingFile = ''
+ipcMain.handle('lito:take-launch-file', (event) => {
+  const win = windowOf(event)
+  const file = win && typeof win.litoFile === 'string' ? win.litoFile : ''
+  if (win) win.litoFile = ''
   return file || null
+})
+
+ipcMain.handle('lito:take-blank', (event) => {
+  const win = windowOf(event)
+  const kind = win && typeof win.litoBlank === 'string' ? win.litoBlank : ''
+  if (win) win.litoBlank = ''
+  return kind || null
+})
+
+ipcMain.on('lito:arm-close', (event) => {
+  const win = windowOf(event)
+  if (win) win.litoCloseArmed = true
+})
+
+ipcMain.on('lito:finish-close', (event) => {
+  const win = windowOf(event)
+  if (!win || win.isDestroyed()) return
+  win.litoAllowClose = true
+  win.close()
 })
 
 app.whenReady().then(() => {
   if (!gotLock) return
-  createWindow()
+  createWindow(startupFile)
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

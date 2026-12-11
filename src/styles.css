@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 成都市一颗优雅草科技有限公司
+ * 官方网站: www.youyacao.com
+ *
+ * 作者: 成都市一颗优雅草科技有限公司
+ * 本项目参与组员: 卓伊凡
+ * 卓伊凡抖音号：zhuoivan
+ * 联系邮箱: 422108995@qq.com
+ * 所属企业: 成都市一颗优雅草科技有限公司
+ * 优雅草开源QQ交流群：929353806
+ */
+
 :root {
   color-scheme: light;
   --ink: #1c1915;
@@ -24,6 +36,7 @@ button:disabled { cursor: default; opacity: 0.45; }
 .file-input { display: none; }
 
 .home { min-height: 100%; display: flex; flex-direction: column; }
+.home > .brand-bar { margin-top: auto; }
 .brand {
   display: flex; align-items: center; gap: 18px;
   max-width: 980px; margin: 0 auto; padding: 28px 28px 0; width: 100%;
@@ -116,6 +129,13 @@ button:disabled { cursor: default; opacity: 0.45; }
   border-top: 1px solid var(--line); background: var(--paper-2);
 }
 .status-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brand-bar {
+  display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px 28px;
+  min-height: 36px; padding: 6px 16px; background: #143d28; color: #f7f3ea;
+  font-size: 14px; font-weight: 700; letter-spacing: 0.03em;
+}
+.brand-bar a { color: #f3d48a; font-weight: 700; text-decoration: none; }
+.brand-bar a:hover { text-decoration: underline; }
 .findbar {
   display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: #f7f1e4;
   border-bottom: 1px solid var(--line); overflow-x: auto;
@@ -244,7 +264,7 @@ button:disabled { cursor: default; opacity: 0.45; }
 }
 
 @media print {
-  .top, .toolbar, .status, .sheet-tabs, .sheet-tools, .formula-bar, .findbar, .hint, .film, .toast, .busy, .modal-back, .export-host { display: none !important; }
+  .top, .toolbar, .status, .brand-bar, .sheet-tabs, .sheet-tools, .formula-bar, .findbar, .hint, .film, .toast, .busy, .modal-back, .export-host { display: none !important; }
   .word-scroll, .stage { overflow: visible; padding: 0; }
   .page, .slide { box-shadow: none; border: 0; }
   .ppt-body { display: block; }

@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 成都市一颗优雅草科技有限公司
+ * 官方网站: www.youyacao.com
+ *
+ * 作者: 成都市一颗优雅草科技有限公司
+ * 本项目参与组员: 卓伊凡
+ * 卓伊凡抖音号：zhuoivan
+ * 联系邮箱: 422108995@qq.com
+ * 所属企业: 成都市一颗优雅草科技有限公司
+ * 优雅草开源QQ交流群：929353806
+ */
+
 import { blankSheet, type SheetTab } from './grid'
 import { ensureExt, type Kind } from './kind'
 import { isEncryptedXlsx } from './office-crypto'
@@ -44,8 +56,8 @@ const GENERAL_LIMIT = 80 * 1024 * 1024
 const SLIDE_LIMIT = 2 * 1024 * 1024 * 1024
 
 export function openSizeError(kind: Kind, byteLength: number): string | null {
-  if (kind === 'slide') {
-    if (byteLength > SLIDE_LIMIT) return '这份演示文稿超过 2GB，这一版先不打开。'
+  if (kind === 'slide' || kind === 'sheet') {
+    if (byteLength > SLIDE_LIMIT) return kind === 'sheet' ? '这份表格超过 2GB，这一版先不打开。' : '这份演示文稿超过 2GB，这一版先不打开。'
     return null
   }
   if (byteLength > GENERAL_LIMIT) return '文件超过 80MB，这一版先不打开。'

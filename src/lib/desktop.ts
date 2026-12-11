@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 成都市一颗优雅草科技有限公司
+ * 官方网站: www.youyacao.com
+ *
+ * 作者: 成都市一颗优雅草科技有限公司
+ * 本项目参与组员: 卓伊凡
+ * 卓伊凡抖音号：zhuoivan
+ * 联系邮箱: 422108995@qq.com
+ * 所属企业: 成都市一颗优雅草科技有限公司
+ * 优雅草开源QQ交流群：929353806
+ */
+
 import type { Kind } from './kind'
 import type { RecentItem } from './recent'
 
@@ -11,6 +23,13 @@ export type DesktopFile = {
 
 export type LitoDesktop = {
   pickOpen: (kind?: Kind | 'all') => Promise<DesktopFile | null>
+  pickPaths: (kind?: Kind | 'all') => Promise<string[]>
+  openPath: (filePath: string) => Promise<boolean>
+  openBlank: (kind: Kind) => Promise<boolean>
+  takeBlank: () => Promise<Kind | null>
+  armClose: () => void
+  finishClose: () => void
+  onAskClose: (callback: () => void) => () => void
   readFile: (path: string) => Promise<DesktopFile | null>
   saveFile: (opts: {
     bytes: ArrayBuffer

@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 成都市一颗优雅草科技有限公司
+ * 官方网站: www.youyacao.com
+ *
+ * 作者: 成都市一颗优雅草科技有限公司
+ * 本项目参与组员: 卓伊凡
+ * 卓伊凡抖音号：zhuoivan
+ * 联系邮箱: 422108995@qq.com
+ * 所属企业: 成都市一颗优雅草科技有限公司
+ * 优雅草开源QQ交流群：929353806
+ */
+
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Home } from './components/Home'
 import { PptEditor } from './components/PptEditor'
@@ -113,7 +125,36 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
 
   useEffect(() => {
     void window.litoDesktop?.setTaskIcon(doc?.kind ?? 'home', doc?.desktopPath || '')
-  }, [doc?.kind, doc?.desktopPath])
+  }, [doc?.kind, doc?.desktopPath, doc?.name])
+
+  useEffect(() => {
+    const desktop = window.litoDesktop
+    if (!desktop?.takeBlank) return
+    void desktop.takeBlank().then((kind) => {
+      if (!kind || docRef.current) return
+      if (kind === 'sheet') setDoc(createSheet())
+      else if (kind === 'slide') {
+        setBusy('正在准备演示文稿…')
+        void createSlide()
+          .then(setDoc)
+          .catch((err) => setError(messageOf(err)))
+          .finally(() => setBusy(null))
+      } else setDoc(createWord())
+    })
+  }, [])
+
+  useEffect(() => {
+    const desktop = window.litoDesktop
+    if (!desktop?.onAskClose || !desktop.finishClose) return
+    desktop.armClose()
+    return desktop.onAskClose(() => {
+      if (!docRef.current?.dirty) {
+        desktop.finishClose()
+        return
+      }
+      setLeave(() => () => desktop.finishClose())
+    })
+  }, [])
 
   useEffect(() => {
     if (!toast) return
@@ -140,6 +181,7 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
         event.preventDefault()
         event.stopPropagation()
         const kind = docRef.current?.kind
+        if (kind && spawnBlank(kind)) return
         confirmIfDirty(() => {
           if (kind === 'sheet') setDoc(createSheet())
           else if (kind === 'slide') {
@@ -170,6 +212,7 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
       }
     }
     const onUnload = (event: BeforeUnloadEvent) => {
+      if (window.litoDesktop) return
       if (!docRef.current?.dirty) return
       event.preventDefault()
       event.returnValue = ''
@@ -228,8 +271,41 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
     }
   }
 
+  function spawnBlank(kind: Kind) {
+    if (!docRef.current || !window.litoDesktop?.openBlank) return false
+    void window.litoDesktop.openBlank(kind)
+    return true
+  }
+
+  async function openPaths(paths: string[]) {
+    const desktop = window.litoDesktop
+    if (!desktop?.openPath) return
+    const list = paths.filter((item) => item)
+    if (!list.length) return
+    if (docRef.current) {
+      for (const filePath of list) await desktop.openPath(filePath)
+      return
+    }
+    const [first, ...rest] = list
+    const picked = await desktop.readFile(first)
+    if (!picked) setError('没有找到这个文件，可能已经移动或删除。')
+    else {
+      const file = new File([picked.bytes], picked.name)
+      await openFile(file, { desktopPath: picked.path })
+    }
+    for (const filePath of rest) await desktop.openPath(filePath)
+  }
+
   async function pickOpen(kind: Kind | 'all' = 'all') {
     if (busyRef.current) return
+    if (window.litoDesktop?.pickPaths) {
+      try {
+        await openPaths(await window.litoDesktop.pickPaths(kind))
+      } catch (err) {
+        setError(messageOf(err))
+      }
+      return
+    }
     if (window.litoDesktop) {
       try {
         const picked = await window.litoDesktop.pickOpen(kind)
@@ -328,6 +404,10 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
   function openRecent(item: RecentItem) {
     void (async () => {
       if (item.path && window.litoDesktop) {
+        if (docRef.current && window.litoDesktop.openPath) {
+          await window.litoDesktop.openPath(item.path)
+          return
+        }
         const picked = await window.litoDesktop.readFile(item.path)
         if (!picked) {
           setError('没有找到这个文件，可能已经移动或删除。')
@@ -376,12 +456,15 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
         const files = [...event.dataTransfer.files]
         const file = files[0]
         if (!file) return
-        const extra = files.length > 1
+        const paths = window.litoDesktop
+          ? files.map((item) => window.litoDesktop?.pathForFile(item) || '').filter((item) => item)
+          : []
+        if (paths.length) {
+          void openPaths(paths)
+          return
+        }
         confirmIfDirty(() => {
-          const desktopPath = window.litoDesktop?.pathForFile(file) || undefined
-          void openFile(file, desktopPath ? { desktopPath } : undefined).then(() => {
-            if (extra) setToast('一次打开一个文件，已打开第一个')
-          })
+          void openFile(file)
         })
       }}
     >
@@ -447,9 +530,16 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
           onOpenSlide={() => {
             void pickOpen('slide')
           }}
-          onNewWord={() => confirmIfDirty(() => setDoc(createWord()))}
-          onNewSheet={() => confirmIfDirty(() => setDoc(createSheet()))}
-          onNewSlide={() =>
+          onNewWord={() => {
+            if (spawnBlank('word')) return
+            setDoc(createWord())
+          }}
+          onNewSheet={() => {
+            if (spawnBlank('sheet')) return
+            setDoc(createSheet())
+          }}
+          onNewSlide={() => {
+            if (spawnBlank('slide')) return
             confirmIfDirty(() => {
               void (async () => {
                 setBusy('正在准备演示文稿…')
@@ -462,7 +552,7 @@ const [lockedFile, setLockedFile] = useState<PendingOpen | null>(null)
                 }
               })()
             })
-          }
+          }}
           onOpenRecent={openRecent}
           onSettings={() => setSettingsOpen(true)}
           onForget={(id) => {

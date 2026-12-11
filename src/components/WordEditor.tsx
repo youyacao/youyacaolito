@@ -1,4 +1,17 @@
+/*
+ * Copyright (c) 2026 成都市一颗优雅草科技有限公司
+ * 官方网站: www.youyacao.com
+ *
+ * 作者: 成都市一颗优雅草科技有限公司
+ * 本项目参与组员: 卓伊凡
+ * 卓伊凡抖音号：zhuoivan
+ * 联系邮箱: 422108995@qq.com
+ * 所属企业: 成都市一颗优雅草科技有限公司
+ * 优雅草开源QQ交流群：929353806
+ */
+
 import { memo, useCallback, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type ReactNode, type RefObject } from 'react'
+import { BrandBar } from './BrandBar'
 import { FindBar } from './FindBar'
 import { useCommand } from '../lib/commands'
 import { downloadBlob } from '../lib/download'
@@ -21,6 +34,7 @@ export function WordEditor({
   onError: (message: string) => void
 }) {
   const rootRef = useRef<HTMLDivElement>(null)
+  const pageReady = useRef(false)
   const findAt = useRef(-1)
   const [count, setCount] = useState(0)
   const [exporting, setExporting] = useState<'png' | 'pdf' | null>(null)
@@ -282,12 +296,27 @@ export function WordEditor({
         </FindBar>
       )}
       <div className="word-scroll">
-        <WordPage initialHtml={initialHtml} pageRef={rootRef} onInput={onSurfaceInput} onPaste={onPaste} onReady={refreshCount} />
+        <WordPage
+          initialHtml={initialHtml}
+          pageRef={rootRef}
+          onInput={() => {
+            if (!pageReady.current) return
+            onSurfaceInput()
+          }}
+          onPaste={onPaste}
+          onReady={() => {
+            refreshCount()
+            requestAnimationFrame(() => {
+              pageReady.current = true
+            })
+          }}
+        />
       </div>
       <footer className="status">
         <span>{count} 字</span>
         <span>可以设置左对齐、居中、右对齐和两端对齐，保存后仍然保留</span>
       </footer>
+      <BrandBar />
     </div>
   )
 }

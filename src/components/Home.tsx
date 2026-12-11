@@ -1,7 +1,20 @@
+/*
+ * Copyright (c) 2026 成都市一颗优雅草科技有限公司
+ * 官方网站: www.youyacao.com
+ *
+ * 作者: 成都市一颗优雅草科技有限公司
+ * 本项目参与组员: 卓伊凡
+ * 卓伊凡抖音号：zhuoivan
+ * 联系邮箱: 422108995@qq.com
+ * 所属企业: 成都市一颗优雅草科技有限公司
+ * 优雅草开源QQ交流群：929353806
+ */
+
 import type { ReactNode } from 'react'
 import logo from '../img/youyacao-logo.png'
 import { KIND_META } from '../lib/kind'
 import type { RecentItem } from '../lib/recent'
+import { BrandBar } from './BrandBar'
 import { IconDoc, IconSheet, IconSlide } from './icons'
 
 export function Home({
@@ -99,7 +112,7 @@ export function Home({
               设置
             </button>
           </p>
-          <p>三种格式都可以新建空白，或浏览本机打开已有文件。不联网，不上传。v1.0.5</p>
+          <p>三种格式都可以新建空白，或浏览本机打开已有文件。不联网，不上传。v1.0.6</p>
           <p>
             官网{' '}
             <a href="https://www.youyacao.com" target="_blank" rel="noreferrer">
@@ -112,6 +125,7 @@ export function Home({
           </p>
         </footer>
       </main>
+      <BrandBar />
     </div>
   )
 }
