@@ -20,14 +20,14 @@
 
 蓝奏云地址
 
-
-https://youyacao.lanzouq.com/io2SD4j7rsne
+https://youyacao.lanzouq.com/iZpcu4jccegd
 
 
 百度网盘地址：
 
 通过网盘分享的文件：YouyacaoLito-Setup-1.0.6.exe
-链接: https://pan.baidu.com/s/1nqztILFZrno7hEifBdukpw?pwd=4avr 提取码: 4avr 
+链接: https://pan.baidu.com/s/1XOlQPCpsyCy1gkda7RIciQ?pwd=wxwr 提取码: wxwr 
+
 
 
 ## 截图
