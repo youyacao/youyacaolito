@@ -10,6 +10,7 @@
  * 优雅草开源QQ交流群：929353806
  */
 
+import { existsSync, readFileSync } from 'fs'
 import { describe, expect, it } from 'vitest'
 import * as XLSX from 'xlsx'
 import { createGridView } from './formula'
@@ -56,8 +57,8 @@ describe('workbooks', () => {
       },
     ])
     const back = await readSheets(await blob.arrayBuffer(), '颜色.xlsx')
-    expect(back[0].styles?.['0:0']).toEqual({ fill: '#f6e7c1', color: '#8c2f2f' })
-    expect(back[0].styles?.['2:1']).toEqual({ fill: '#d9ead3' })
+    expect(back[0].styles?.['0:0']).toMatchObject({ fill: '#f6e7c1', color: '#8c2f2f' })
+    expect(back[0].styles?.['2:1']).toMatchObject({ fill: '#d9ead3' })
     expect(back[0].rows[0][0]).toBe('标题')
   })
 
@@ -74,6 +75,47 @@ describe('workbooks', () => {
     expect(back[0].rows[0][0]).toBe('在')
     expect(back[0].rows[59999][1]).toBe('远')
     expect(back[0].colCount).toBeLessThan(40)
+  })
+
+  it('keeps borders, bold text and merged cells', async () => {
+    const blob = await sheetsToBlob([
+      {
+        name: '工作表1',
+        rows: [['标题', ''], ['1', '2']],
+        rowCount: 8,
+        colCount: 4,
+        styles: {
+          '0:0': { bold: true, align: 'center', top: 'thin', right: 'thin', bottom: 'thin', left: 'thin' },
+          '1:0': { left: 'thin', bottom: 'thin' },
+          '1:1': { right: 'thin', bottom: 'thin' },
+        },
+        merges: [{ r: 0, c: 0, rs: 1, cs: 2 }],
+        widths: [88],
+      },
+    ])
+    const back = await readSheets(await blob.arrayBuffer(), '框.xlsx')
+    expect(back[0].styles?.['0:0']).toMatchObject({ bold: true, align: 'center', top: 'thin', bottom: 'thin' })
+    expect(back[0].styles?.['1:0']?.left).toBe('thin')
+    expect(back[0].merges?.[0]).toEqual({ r: 0, c: 0, rs: 1, cs: 2 })
+    expect(back[0].widths?.[0]).toBeGreaterThan(70)
+  })
+
+  it('keeps the original borders in the sample workbooks', async () => {
+    const dir = 'd:/soft/xwechat_files/YIGEDANDAN123_b579/msg/file/2026-12/1成都市一颗优雅草2025-资料清单/1成都市一颗优雅草2025-资料清单'
+    const xlsx = `${dir}/基础性档案-沟通记录.xlsx`
+    const xls = `${dir}/企业往来询证函-.xls`
+    if (!existsSync(xlsx) || !existsSync(xls)) return
+    const xlsxBytes = readFileSync(xlsx)
+    const framed = await readSheets(xlsxBytes.buffer.slice(xlsxBytes.byteOffset, xlsxBytes.byteOffset + xlsxBytes.byteLength) as ArrayBuffer, '基础性档案-沟通记录.xlsx')
+    const looks = Object.values(framed[0].styles ?? {})
+    expect(looks.filter((look) => look.top || look.right || look.bottom || look.left).length).toBeGreaterThan(20)
+    expect(looks.some((look) => look.bold)).toBe(true)
+    expect(framed[0].merges?.length).toBeGreaterThan(0)
+    const xlsBytes = readFileSync(xls)
+    const legacy = await readSheets(xlsBytes.buffer.slice(xlsBytes.byteOffset, xlsBytes.byteOffset + xlsBytes.byteLength) as ArrayBuffer, '企业往来询证函-.xls')
+    const bordered = legacy.reduce((sum, sheet) => sum + Object.values(sheet.styles ?? {}).filter((look) => look.top || look.right || look.bottom || look.left).length, 0)
+    expect(bordered).toBeGreaterThan(10)
+    expect(legacy.some((sheet) => (sheet.merges?.length ?? 0) > 0)).toBe(true)
   })
 
   it('exports displayed values', () => {

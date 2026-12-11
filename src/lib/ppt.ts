@@ -64,6 +64,22 @@ type TextSpan = {
 
 const OWNERS = new Set(['sp', 'pic', 'graphicframe', 'cxnsp', 'grpsp'])
 const TEXT_SHAPES = new Set(['sp', 'graphicframe', 'cxnsp'])
+const THEME_ALIAS: Record<string, string> = { tx1: 'dk1', bg1: 'lt1', tx2: 'dk2', bg2: 'lt2' }
+const DEFAULT_THEME: Record<string, string> = {
+  dk1: '#000000',
+  lt1: '#ffffff',
+  dk2: '#1f497d',
+  lt2: '#eeece1',
+  accent1: '#4f81bd',
+  accent2: '#c0504d',
+  accent3: '#9bbb59',
+  accent4: '#8064a2',
+  accent5: '#4bacc6',
+  accent6: '#f79646',
+  hlink: '#0000ff',
+  folhlink: '#800080',
+}
+type Theme = Map<string, string>
 
 export function normalizeSlideText(text: string): string {
   let value = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\u00a0/g, ' ')
@@ -136,8 +152,9 @@ export async function parsePpt(buffer: ArrayBuffer): Promise<Deck> {
   const entries = slideEntries(pres, rels).filter((entry) => zip.file(entry.path))
   if (!entries.length) throw new Error('这份演示文稿里没有幻灯片。')
   const { width, height } = slideSize(pres)
+  const theme = await readTheme(zip)
   const slides: SlideModel[] = []
-  for (const entry of entries) slides.push(await parseSlide(zip, entry.path, width, height))
+  for (const entry of entries) slides.push(await parseSlide(zip, entry.path, width, height, theme))
   return { width, height, slides }
 }
 
@@ -196,12 +213,12 @@ export async function addTextBox(
   return { buffer: next, deck: await parsePpt(next) }
 }
 
-async function parseSlide(zip: JSZip, path: string, width: number, height: number): Promise<SlideModel> {
+async function parseSlide(zip: JSZip, path: string, width: number, height: number, theme: Theme): Promise<SlideModel> {
   const xml = await mustText(zip, path)
   const runs = textsFrom(xml)
   const doc = parseXml(xml)
   const layout = await readLayout(zip, path)
-  const built = doc ? tryBuild(doc, runs, width, height, layout.placeholders) : null
+  const built = doc ? tryBuild(doc, runs, width, height, layout.placeholders, theme) : null
   const imageRefs = built ? built.imageRefs : doc ? collectImages(doc) : []
   const degraded = degradedModel(runs, width, height)
   const shapes = built ? built.shapes : degraded.shapes
@@ -213,7 +230,7 @@ async function parseSlide(zip: JSZip, path: string, width: number, height: numbe
   const draws = [...layout.images.map((_, index) => ({ kind: 'image' as const, index })), ...ownDraws]
   return {
     path,
-    bg: await resolveBg(zip, path, xml),
+    bg: await resolveBg(zip, path, xml, theme),
     runs,
     originalRuns: runs.slice(),
     shapes,
@@ -228,6 +245,7 @@ function tryBuild(
   width: number,
   height: number,
   placeholders: Map<string, PxBox>,
+  theme: Theme,
 ): { shapes: ShapeModel[]; draws: DrawItem[]; imageRefs: ImageRef[] } | null {
   const domTexts = domRunTexts(doc)
   if (domTexts.length !== runs.length || domTexts.some((text, index) => text !== runs[index])) return null
@@ -255,7 +273,7 @@ function tryBuild(
       return
     }
     draws.push({ kind: 'shape', index: shapes.length })
-    shapes.push(makeShape(el, paras, cursor, width, height, shapes.length, placeholders))
+    shapes.push(makeShape(el, paras, cursor, width, height, shapes.length, placeholders, theme))
     cursor += flat.length
   })
   if (mismatch || cursor !== runs.length) return null
@@ -296,6 +314,7 @@ function makeShape(
   height: number,
   stack: number,
   placeholders: Map<string, PxBox>,
+  theme: Theme,
 ): ShapeModel {
   const box = absoluteBox(el)
   const key = phKey(el)
@@ -324,11 +343,11 @@ function makeShape(
     y,
     w,
     h,
-    ...shapeStyle(el),
+    ...shapeStyle(el, theme),
   }
 }
 
-function shapeStyle(shape: Element): Pick<ShapeModel, 'fontPx' | 'color' | 'fill' | 'bold' | 'align' | 'valign'> {
+function shapeStyle(shape: Element, theme: Theme): Pick<ShapeModel, 'fontPx' | 'color' | 'fill' | 'bold' | 'align' | 'valign'> {
   const rPr = findOwned(shape, 'rpr')
   const sz = Number(rPr?.getAttribute('sz') || '1800')
   const fontPx = Math.max(12, ((Number.isFinite(sz) ? sz : 1800) / 100) * (96 / 72))
@@ -337,8 +356,8 @@ function shapeStyle(shape: Element): Pick<ShapeModel, 'fontPx' | 'color' | 'fill
   const anchor = findOwned(shape, 'bodypr')?.getAttribute('anchor')
   return {
     fontPx,
-    color: (rPr && firstSrgb(rPr)) || '#1c1915',
-    fill: shapeFill(shape),
+    color: (rPr && firstColor(rPr, theme)) || '#1c1915',
+    fill: shapeFill(shape, theme),
     bold: rPr?.getAttribute('b') === '1',
     align: algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : 'left',
     valign: anchor === 'ctr' ? 'mid' : anchor === 'b' ? 'bottom' : 'top',
@@ -435,34 +454,60 @@ async function loadImages(zip: JSZip, slidePath: string, refs: ImageRef[]): Prom
   return images
 }
 
-async function resolveBg(zip: JSZip, slidePath: string, xml: string): Promise<string> {
+async function resolveBg(zip: JSZip, slidePath: string, xml: string, theme: Theme): Promise<string> {
   const own = parseXml(xml)
-  const ownBg = own ? slideBg(own) : null
+  const ownBg = own ? await paintBg(zip, slidePath, own, theme) : null
   if (ownBg) return ownBg
   const rels = parseRels((await optionalText(zip, relsPathFor(slidePath))) ?? '')
   const layout = relBySuffix(rels, '/slideLayout')
   if (!layout) return '#ffffff'
   const layoutPath = resolvePart(slidePath, layout.target)
-  const layoutBg = await readBg(zip, layoutPath)
+  const layoutBg = await readBg(zip, layoutPath, theme)
   if (layoutBg) return layoutBg
   const master = relBySuffix(parseRels((await optionalText(zip, relsPathFor(layoutPath))) ?? ''), '/slideMaster')
   if (!master) return '#ffffff'
-  return (await readBg(zip, resolvePart(layoutPath, master.target))) ?? '#ffffff'
+  return (await readBg(zip, resolvePart(layoutPath, master.target), theme)) ?? '#ffffff'
 }
 
-async function readBg(zip: JSZip, path: string): Promise<string | null> {
+async function readBg(zip: JSZip, path: string, theme: Theme): Promise<string | null> {
   const xml = await optionalText(zip, path)
   if (!xml) return null
   const doc = parseXml(xml)
-  return doc ? slideBg(doc) : null
+  return doc ? paintBg(zip, path, doc, theme) : null
 }
 
-function slideBg(doc: Document): string | null {
+async function paintBg(zip: JSZip, path: string, doc: Document, theme: Theme): Promise<string | null> {
+  const color = slideBg(doc, theme)
+  const embed = bgEmbed(doc)
+  if (!embed) return color
+  const rels = parseRels((await optionalText(zip, relsPathFor(path))) ?? '')
+  const rel = rels.get(embed)
+  const file = rel ? zip.file(resolvePart(path, rel.target)) : null
+  const mime = rel ? mimeOf(rel.target) : null
+  if (!file || !mime) return color
+  const src = `data:${mime};base64,${await file.async('base64')}`
+  return `url("${src}") center / cover no-repeat`
+}
+
+function bgEmbed(doc: Document): string | null {
   let bg: Element | null = null
   walk(doc.documentElement, (el) => {
     if (!bg && ln(el) === 'bg') bg = el
   })
-  return bg ? firstSrgb(bg) : null
+  if (!bg) return null
+  let embed: string | null = null
+  walk(bg, (el) => {
+    if (!embed && ln(el) === 'blip') embed = attrAny(el, 'embed')
+  })
+  return embed
+}
+
+function slideBg(doc: Document, theme: Theme): string | null {
+  let bg: Element | null = null
+  walk(doc.documentElement, (el) => {
+    if (!bg && ln(el) === 'bg') bg = el
+  })
+  return bg ? firstColor(bg, theme) : null
 }
 
 async function duplicateLast(zip: JSZip) {
@@ -778,12 +823,12 @@ function ownXfrm(shape: Element): Element | null {
   return findOwned(shape, 'xfrm')
 }
 
-function shapeFill(shape: Element): string | null {
+function shapeFill(shape: Element, theme: Theme): string | null {
   const spPr = findOwned(shape, 'sppr')
   if (!spPr) return null
   for (const child of elements(spPr)) {
     if (ln(child) === 'nofill') return null
-    if (ln(child) === 'solidfill') return firstSrgb(child)
+    if (ln(child) === 'solidfill') return firstColor(child, theme)
   }
   return null
 }
@@ -796,14 +841,32 @@ function findOwned(shape: Element, name: string): Element | null {
   return found
 }
 
-function firstSrgb(el: Element): string | null {
+function firstColor(el: Element, theme: Theme): string | null {
   let color: string | null = null
   walk(el, (node) => {
-    if (color || ln(node) !== 'srgbclr') return
-    const value = node.getAttribute('val') || ''
-    if (/^[0-9a-fA-F]{6}$/.test(value)) color = `#${value.toLowerCase()}`
+    if (color) return
+    if (ln(node) === 'srgbclr') {
+      const value = node.getAttribute('val') || ''
+      if (/^[0-9a-fA-F]{6}$/.test(value)) color = `#${value.toLowerCase()}`
+      return
+    }
+    if (ln(node) !== 'schemeclr') return
+    const name = (node.getAttribute('val') || '').toLowerCase()
+    color = theme.get(THEME_ALIAS[name] || name) || theme.get(name) || null
   })
   return color
+}
+
+async function readTheme(zip: JSZip): Promise<Theme> {
+  const theme = new Map<string, string>(Object.entries(DEFAULT_THEME))
+  const xml = await optionalText(zip, 'ppt/theme/theme1.xml')
+  const scheme = xml ? /<a:clrScheme\b[^>]*>([\s\S]*?)<\/a:clrScheme>/.exec(xml)?.[1] : ''
+  if (!scheme) return theme
+  for (const match of scheme.matchAll(/<a:([A-Za-z0-9]+)>([\s\S]*?)<\/a:\1>/g)) {
+    const color = /(?:srgbClr|sysClr)\b[^>]*(?:val|lastClr)="([0-9A-Fa-f]{6})"/.exec(match[2])
+    if (color) theme.set(match[1].toLowerCase(), `#${color[1].toLowerCase()}`)
+  }
+  return theme
 }
 
 function owner(el: Element): Element | null {

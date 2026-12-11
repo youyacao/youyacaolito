@@ -15,7 +15,8 @@ import { BrandBar } from './BrandBar'
 import { FindBar } from './FindBar'
 import { useCommand } from '../lib/commands'
 import { nextHit, replaceLiteral, searchable, type CellPos } from '../lib/find'
-import { addrName, createGridView, isFormulaError } from '../lib/formula'
+import { fillCells, inFillTarget, type FillBox } from '../lib/fill'
+import { addrName, createGridView, formulaFor, isFormulaError, parseAddr, type CellAddr } from '../lib/formula'
 import {
   blankSheet,
   cleanSheetName,
@@ -30,8 +31,12 @@ import {
   paintLooks,
   pasteBlock,
   setCell,
+  shiftList,
   shiftLooks,
+  shiftMerges,
   viewSize,
+  type CellEdge,
+  type CellLook,
   type SheetTab,
 } from '../lib/grid'
 import { downloadBlob } from '../lib/download'
@@ -47,6 +52,31 @@ const OVERSCAN = 8
 
 type Pos = { r: number; c: number }
 type Edit = Pos & { surface: 'cell' | 'bar' }
+type GatherKind = '+' | '-' | '*' | '/' | 'SUM' | 'AVERAGE' | 'MIN' | 'MAX' | 'COUNT'
+type Gather = { kind: GatherKind; target: Pos; marks: string[] }
+type FillDrag = { box: FillBox; toR: number; toC: number; copy: boolean }
+
+const FUNCTIONS = [
+  { kind: 'SUM', label: '求和' },
+  { kind: 'AVERAGE', label: '平均' },
+  { kind: 'MAX', label: '最大' },
+  { kind: 'MIN', label: '最小' },
+  { kind: 'COUNT', label: '计数' },
+] as const
+
+type FunctionKind = (typeof FUNCTIONS)[number]['kind']
+
+const GATHER_LABEL: Record<GatherKind, string> = {
+  '+': '相加',
+  '-': '相减',
+  '*': '相乘',
+  '/': '相除',
+  SUM: '求和',
+  AVERAGE: '平均',
+  MIN: '最小',
+  MAX: '最大',
+  COUNT: '计数',
+}
 
 export function SheetEditor({
   initial,
@@ -80,6 +110,10 @@ export function SheetEditor({
   const [findScope, setFindScope] = useState<'sheet' | 'book'>('sheet')
   const [fillChoice, setFillChoice] = useState('#f6e7c1')
   const [inkChoice, setInkChoice] = useState('#8c2f2f')
+  const [gather, setGather] = useState<Gather | null>(null)
+  const [fillDrag, setFillDrag] = useState<FillDrag | null>(null)
+  const [fnKind, setFnKind] = useState<FunctionKind>('SUM')
+  const [fnOpen, setFnOpen] = useState(false)
 
   const sheetsRef = useRef(sheets)
   const activeRef = useRef(active)
@@ -94,6 +128,11 @@ export function SheetEditor({
   const gridRef = useRef<HTMLDivElement>(null)
   const tabsRef = useRef<HTMLDivElement>(null)
   const findCursor = useRef<CellPos | null>(null)
+  const gatherRef = useRef<Gather | null>(null)
+  const fnMenuRef = useRef<HTMLDivElement>(null)
+  const lastMarkRef = useRef<Pos | null>(null)
+  const pickRef = useRef(false)
+  gatherRef.current = gather
   const actionsRef = useRef({
     find: () => {},
     replace: () => {},
@@ -121,12 +160,40 @@ export function SheetEditor({
   const view = useMemo(() => createGridView(sheet?.rows ?? []), [sheet])
   const box = norm(anchor, head)
 
-  const colWidth = (c: number) => widths[c] ?? DEFAULT_COL
+  const colWidth = (c: number) => {
+    const custom = widths[c]
+    if (custom > 0) return custom
+    const saved = sheet?.widths?.[c] ?? 0
+    return saved > 0 ? saved : DEFAULT_COL
+  }
   let tableWidth = HEAD_W
   for (let c = 0; c < colCount; c++) tableWidth += colWidth(c)
+  const rowHeightOf = (r: number) => {
+    const saved = sheet?.heights?.[r] ?? 0
+    return saved > 0 ? saved : ROW_H
+  }
+  const rowTops = useMemo(() => {
+    if (!sheet?.heights?.some((value) => value > 0)) return null
+    const tops = [0]
+    for (let r = 0; r < rowCount; r++) tops.push(tops[r] + rowHeightOf(r))
+    return tops
+  }, [sheet, rowCount])
+  const rowTop = (r: number) => (rowTops ? rowTops[Math.min(r, rowTops.length - 1)] ?? r * ROW_H : r * ROW_H)
+  const rowIndexAt = (y: number) => {
+    if (!rowTops) return Math.max(0, Math.min(rowCount - 1, Math.floor(y / ROW_H)))
+    let lo = 0
+    let hi = rowCount - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if ((rowTops[mid] ?? 0) <= y) lo = mid
+      else hi = mid - 1
+    }
+    return lo
+  }
+  const merges = useMemo(() => mergeMaps(sheet?.merges), [sheet?.merges])
 
-  const startRow = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN)
-  const endRow = Math.min(rowCount, startRow + Math.ceil(viewH / ROW_H) + OVERSCAN * 2)
+  const startRow = Math.max(0, rowIndexAt(scrollTop) - OVERSCAN)
+  const endRow = Math.min(rowCount, rowIndexAt(scrollTop + viewH) + OVERSCAN + 1)
 
   function focusGrid() {
     gridRef.current?.focus()
@@ -269,6 +336,16 @@ export function SheetEditor({
     })
   }
 
+  function shiftFrame(sheet: SheetTab, axis: 'row' | 'col', index: number, delta: 1 | -1): SheetTab {
+    return {
+      ...sheet,
+      styles: shiftLooks(sheet.styles, axis, index, delta),
+      widths: axis === 'col' ? shiftList(sheet.widths, index, delta) : sheet.widths,
+      heights: axis === 'row' ? shiftList(sheet.heights, index, delta) : sheet.heights,
+      merges: shiftMerges(sheet.merges, axis, index, delta),
+    }
+  }
+
   function mutateActive(change: (item: SheetTab) => SheetTab) {
     const base = commitDraft()
     const tab = activeRef.current
@@ -283,6 +360,25 @@ export function SheetEditor({
   function onGridKey(event: KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing || event.key === 'Process' || editRef.current) return
     const key = event.key
+    if (gatherRef.current) {
+      if (key === 'Enter') {
+        event.preventDefault()
+        commitGather()
+        return
+      }
+      if (key === 'Escape') {
+        event.preventDefault()
+        setGather(null)
+        return
+      }
+      if (key === '+' || key === '-' || key === '*' || key === '/') {
+        event.preventDefault()
+        setGather({ ...gatherRef.current, kind: key })
+        return
+      }
+      event.preventDefault()
+      return
+    }
     const mod = event.ctrlKey || event.metaKey
     if (mod && key.toLowerCase() === 'a') {
       event.preventDefault()
@@ -321,8 +417,14 @@ export function SheetEditor({
       const page = Math.max(1, Math.floor(viewH / ROW_H) - 1)
       return stop(event, () => move(0, key === 'PageDown' ? page : -page, event.shiftKey))
     }
+    if ((key === '+' || key === '-' || key === '*' || key === '/') && !mod && !event.altKey) {
+      event.preventDefault()
+      startGather(key)
+      return
+    }
     if (key.length === 1 && !mod && !event.altKey) {
       event.preventDefault()
+      pickRef.current = false
       beginEdit(key, 'cell')
     }
   }
@@ -349,6 +451,17 @@ export function SheetEditor({
       return
     }
     if (event.key.startsWith('Arrow')) {
+      const text = draftRef.current
+      if (text.startsWith('=') && (pickRef.current || readyForRef(text))) {
+        event.preventDefault()
+        const match = /([A-Za-z]+)(\d+)$/.exec(text)
+        const addr = match ? parseAddr(`${match[1]}${match[2]}`) : null
+        const dr = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0
+        const dc = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
+        const base = addr ?? anchorRef.current
+        insertPoint(Math.max(0, base.r + dr), Math.max(0, base.c + dc), false)
+        return
+      }
       event.preventDefault()
       commitDraft()
       if (event.key === 'ArrowUp') move(0, -1)
@@ -412,7 +525,121 @@ export function SheetEditor({
     )
   }
 
+  function marksOf(keys: string[]): CellAddr[] {
+    return keys.map((key) => {
+      const [r, c] = key.split(':').map(Number)
+      return { r, c }
+    })
+  }
+
+  function startGather(kind: GatherKind) {
+    commitDraft()
+    const range = norm(anchorRef.current, headRef.current)
+    const single = range.r1 === range.r2 && range.c1 === range.c2
+    const wide = range.c2 - range.c1 > range.r2 - range.r1 && range.r1 === range.r2
+    const target = single ? anchorRef.current : wide ? { r: range.r1, c: range.c2 + 1 } : { r: range.r2 + 1, c: range.c1 }
+    const marks: string[] = []
+    if (!single) {
+      for (let r = range.r1; r <= range.r2; r++) {
+        for (let c = range.c1; c <= range.c2; c++) marks.push(`${r}:${c}`)
+      }
+    }
+    lastMarkRef.current = marks.length ? { r: range.r2, c: range.c2 } : null
+    setGather({ kind, target, marks })
+    focusGrid()
+  }
+
+  function toggleMark(r: number, c: number, extend: boolean) {
+    const current = gatherRef.current
+    if (!current) return
+    if (!extend && r === current.target.r && c === current.target.c) return
+    let marks = current.marks
+    if (extend && lastMarkRef.current) {
+      const from = lastMarkRef.current
+      const box = norm(from, { r, c })
+      const set = new Set(marks)
+      for (let row = box.r1; row <= box.r2; row++) {
+        for (let col = box.c1; col <= box.c2; col++) {
+          if (row === current.target.r && col === current.target.c) continue
+          set.add(`${row}:${col}`)
+        }
+      }
+      marks = [...set]
+    } else {
+      const key = `${r}:${c}`
+      marks = marks.includes(key) ? marks.filter((item) => item !== key) : [...marks, key]
+      lastMarkRef.current = { r, c }
+    }
+    setGather({ ...current, marks })
+  }
+
+  function commitGather() {
+    const current = gatherRef.current
+    if (!current) return
+    const formula = formulaFor(current.kind, marksOf(current.marks))
+    setGather(null)
+    if (!formula) return
+    writeCell(current.target, formula)
+  }
+
+  function writeCell(pos: Pos, value: string) {
+    const tab = activeRef.current
+    const current = sheetsRef.current[tab]
+    if (!current) return
+    const rows = setCell(current.rows, pos.r, pos.c, value)
+    const size = viewSize(rows)
+    pushUndo()
+    replaceSheets(
+      sheetsRef.current.map((item, index) =>
+        index === tab
+          ? {
+              ...item,
+              rows,
+              rowCount: Math.max(item.rowCount, size.rowCount, pos.r + 2),
+              colCount: Math.max(item.colCount, size.colCount, pos.c + 2),
+            }
+          : item,
+      ),
+    )
+    setAnchor(pos)
+    setHead(pos)
+  }
+
+  function chooseFunction(kind: FunctionKind) {
+    setFnKind(kind)
+    setFnOpen(false)
+    if (gatherRef.current?.kind === kind) commitGather()
+    else startGather(kind)
+  }
+
+  function readyForRef(text: string) {
+    return /[=+\-*/,(]$/.test(text.trimEnd())
+  }
+
+  function insertPoint(r: number, c: number, extend: boolean) {
+    let text = draftRef.current
+    const addr = addrName(r, c)
+    if (extend && pickRef.current) text = text.replace(/(:\$?[A-Za-z]+\$?\d+)?$/, `:${addr}`)
+    else if (pickRef.current) text = text.replace(/\$?[A-Za-z]+\$?\d+(?::\$?[A-Za-z]+\$?\d+)?$/, addr)
+    else if (readyForRef(text)) text += addr
+    else return
+    pickRef.current = true
+    draftRef.current = text
+    setBar(text)
+  }
+
   function onCellMouseDown(r: number, c: number, event: MouseEvent) {
+    if (gatherRef.current) {
+      event.preventDefault()
+      focusGrid()
+      toggleMark(r, c, event.shiftKey)
+      return
+    }
+    if (editRef.current && draftRef.current.startsWith('=')) {
+      event.preventDefault()
+      insertPoint(r, c, event.shiftKey)
+      return
+    }
     if (editRef.current) {
       pendingRef.current = { r, c, shift: event.shiftKey }
       return
@@ -421,6 +648,75 @@ export function SheetEditor({
     focusGrid()
     choose(r, c, event.shiftKey)
     setDragging(true)
+  }
+
+  function colLeft(index: number) {
+    let x = HEAD_W
+    for (let c = 0; c < index; c++) x += colWidth(c)
+    return x
+  }
+
+  function cellFromPoint(clientX: number, clientY: number): Pos {
+    const body = gridRef.current?.querySelector('.grid-body')
+    if (!(body instanceof HTMLElement)) return anchorRef.current
+    const rect = body.getBoundingClientRect()
+    const y = clientY - rect.top
+    const x = clientX - rect.left - HEAD_W
+    const r = rowIndexAt(y)
+    let left = 0
+    let c = 0
+    for (; c < colCount - 1; c++) {
+      const width = colWidth(c)
+      if (x < left + width) break
+      left += width
+    }
+    return clamp(r, c, rowCount, colCount)
+  }
+
+  function onFillStart(event: MouseEvent) {
+    event.preventDefault()
+    event.stopPropagation()
+    const box = norm(anchorRef.current, headRef.current)
+    const move = (ev: globalThis.MouseEvent) => {
+      const pos = cellFromPoint(ev.clientX, ev.clientY)
+      setFillDrag({ box, toR: pos.r, toC: pos.c, copy: ev.ctrlKey })
+    }
+    const up = (ev: globalThis.MouseEvent) => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+      const pos = cellFromPoint(ev.clientX, ev.clientY)
+      const tab = activeRef.current
+      const current = sheetsRef.current[tab]
+      setFillDrag(null)
+      focusGrid()
+      if (!current) return
+      const filled = fillCells(current.rows, box, pos.r, pos.c, ev.ctrlKey)
+      if (!filled.length) return
+      let rows = current.rows
+      let maxR = box.r2
+      let maxC = box.c2
+      for (const cell of filled) {
+        rows = setCell(rows, cell.r, cell.c, cell.value)
+        maxR = Math.max(maxR, cell.r)
+        maxC = Math.max(maxC, cell.c)
+      }
+      const size = viewSize(rows)
+      pushUndo()
+      replaceSheets(
+        sheetsRef.current.map((item, index) =>
+          index === tab
+            ? {
+                ...item,
+                rows,
+                rowCount: Math.max(item.rowCount, size.rowCount, maxR + 2),
+                colCount: Math.max(item.colCount, size.colCount, maxC + 2),
+              }
+            : item,
+        ),
+      )
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
   }
 
   function finishRename() {
@@ -439,17 +735,41 @@ export function SheetEditor({
   }
 
   useEffect(() => {
+    if (!fnOpen) return
+    const close = (event: PointerEvent) => {
+      if (!fnMenuRef.current?.contains(event.target as Node)) setFnOpen(false)
+    }
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      setFnOpen(false)
+    }
+    window.addEventListener('pointerdown', close)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('pointerdown', close)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [fnOpen])
+
+  useEffect(() => {
     if (editRef.current) return
+    if (gather) {
+      const formula = formulaFor(gather.kind, marksOf(gather.marks))
+      draftRef.current = formula
+      setBar(formula)
+      return
+    }
     const raw = getCell(sheet?.rows ?? [], anchor.r, anchor.c)
     draftRef.current = raw
     setBar(raw)
-  }, [sheet, anchor])
+  }, [sheet, anchor, gather])
 
   useEffect(() => {
     const el = gridRef.current
     if (!el) return
-    const top = head.r * ROW_H
-    const bottom = top + ROW_H
+    const top = rowTop(head.r)
+    const bottom = top + rowHeightOf(head.r)
     if (top < el.scrollTop) el.scrollTop = top
     else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight
     let left = HEAD_W
@@ -651,6 +971,7 @@ export function SheetEditor({
           }}
           onChange={(event) => {
             draftRef.current = event.target.value
+            pickRef.current = false
             if (!editRef.current) beginEdit(event.target.value, 'bar', anchorRef.current)
             else setBar(event.target.value)
           }}
@@ -703,17 +1024,59 @@ export function SheetEditor({
         </FindBar>
       )}
       {unsupported && <p className="hint">此公式将原样保存，Excel 打开后仍会计算。</p>}
-      <div className="sheet-tools">
-        <button type="button" className="tool" onClick={() => mutateActive((item) => ({ ...item, rows: insertRow(item.rows, anchor.r), rowCount: item.rowCount + 1, styles: shiftLooks(item.styles, 'row', anchor.r, 1) }))}>
+      {gather && <p className="hint">正在{GATHER_LABEL[gather.kind]}。点单元格勾选，Shift 可一次选中一片，Enter 完成。</p>}
+      <div className={fnOpen ? 'sheet-tools menu-open' : 'sheet-tools'}>
+        <div className="fn-menu" ref={fnMenuRef}>
+          <button type="button" className={gather?.kind === fnKind ? 'tool on' : 'tool'} onClick={() => chooseFunction(fnKind)}>
+            {GATHER_LABEL[fnKind]}
+          </button>
+          <button
+            type="button"
+            className={fnOpen ? 'tool on fn-caret' : 'tool fn-caret'}
+            aria-label="选择函数"
+            aria-expanded={fnOpen}
+            aria-haspopup="menu"
+            onClick={() => setFnOpen((open) => !open)}
+          >
+            <i />
+          </button>
+          {fnOpen && (
+            <div className="fn-list" role="menu">
+              {FUNCTIONS.map((item) => (
+                <button key={item.kind} type="button" role="menuitem" className={fnKind === item.kind ? 'on' : undefined} onClick={() => chooseFunction(item.kind)}>
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <span className="sep" />
+        {(['+', '-', '*', '/'] as const).map((op) => (
+          <button key={op} type="button" className={gather?.kind === op ? 'tool on' : 'tool'} onClick={() => (gather?.kind === op ? commitGather() : startGather(op))}>
+            {op}
+          </button>
+        ))}
+        {gather && (
+          <>
+            <button type="button" className="primary" onClick={commitGather}>
+              完成
+            </button>
+            <button type="button" className="tool" onClick={() => setGather(null)}>
+              取消
+            </button>
+          </>
+        )}
+        <span className="sep" />
+        <button type="button" className="tool" onClick={() => mutateActive((item) => ({ ...shiftFrame(item, 'row', anchor.r, 1), rows: insertRow(item.rows, anchor.r), rowCount: item.rowCount + 1 }))}>
           插入行
         </button>
-        <button type="button" className="tool" onClick={() => mutateActive((item) => item.rowCount <= 1 ? item : { ...item, rows: deleteRow(item.rows, anchor.r), rowCount: item.rowCount - 1, styles: shiftLooks(item.styles, 'row', anchor.r, -1) })}>
+        <button type="button" className="tool" onClick={() => mutateActive((item) => item.rowCount <= 1 ? item : { ...shiftFrame(item, 'row', anchor.r, -1), rows: deleteRow(item.rows, anchor.r), rowCount: item.rowCount - 1 })}>
           删除行
         </button>
-        <button type="button" className="tool" onClick={() => mutateActive((item) => ({ ...item, rows: insertCol(item.rows, anchor.c), colCount: item.colCount + 1, styles: shiftLooks(item.styles, 'col', anchor.c, 1) }))}>
+        <button type="button" className="tool" onClick={() => mutateActive((item) => ({ ...shiftFrame(item, 'col', anchor.c, 1), rows: insertCol(item.rows, anchor.c), colCount: item.colCount + 1 }))}>
           插入列
         </button>
-        <button type="button" className="tool" onClick={() => mutateActive((item) => item.colCount <= 1 ? item : { ...item, rows: deleteCol(item.rows, anchor.c), colCount: item.colCount - 1, styles: shiftLooks(item.styles, 'col', anchor.c, -1) })}>
+        <button type="button" className="tool" onClick={() => mutateActive((item) => item.colCount <= 1 ? item : { ...shiftFrame(item, 'col', anchor.c, -1), rows: deleteCol(item.rows, anchor.c), colCount: item.colCount - 1 })}>
           删除列
         </button>
         <span className="sep" />
@@ -822,14 +1185,15 @@ export function SheetEditor({
             if (headRefEl.current) headRefEl.current.scrollLeft = el.scrollLeft
           }}
         >
-          <div className="grid-body" style={{ width: tableWidth, height: rowCount * ROW_H }}>
+          <div className="grid-body" style={{ width: tableWidth, height: rowTop(rowCount) }}>
             {Array.from({ length: endRow - startRow }, (_, offset) => {
               const r = startRow + offset
+              const height = rowHeightOf(r)
               return (
-                <div key={r} className="body-row" style={{ top: r * ROW_H, width: tableWidth, height: ROW_H }}>
+                <div key={r} className="body-row" style={{ top: rowTop(r), width: tableWidth, height, zIndex: merges.rows.has(r) ? 2 : undefined }}>
                   <div
                     className={r >= box.r1 && r <= box.r2 ? 'rowh on' : 'rowh'}
-                    style={{ width: HEAD_W }}
+                    style={{ width: HEAD_W, height }}
                     onMouseDown={(event) => {
                       event.preventDefault()
                       focusGrid()
@@ -847,41 +1211,68 @@ export function SheetEditor({
                     const numeric = !live && isNumeric(raw, computed)
                     const selected = r >= box.r1 && r <= box.r2 && c >= box.c1 && c <= box.c2
                     const current = anchor.r === r && anchor.c === c
+                    const picked = gather?.marks.includes(`${r}:${c}`)
+                    const filling = fillDrag ? inFillTarget(fillDrag.box, fillDrag.toR, fillDrag.toC, r, c) : false
                     const look = sheet?.styles?.[lookKey(r, c)]
+                    const span = merges.anchor.get(`${r}:${c}`)
+                    const hidden = merges.hide.has(`${r}:${c}`)
+                    let spanW = colWidth(c)
+                    let spanH = height
+                    if (span) {
+                      spanW = 0
+                      spanH = 0
+                      for (let i = 0; i < span.cs; i++) spanW += colWidth(c + i)
+                      for (let i = 0; i < span.rs; i++) spanH += rowHeightOf(r + i)
+                    }
+                    const className = ['cell', span ? 'merge-anchor' : '', hidden ? 'merged-skip' : '', current ? 'active' : selected ? 'range' : '', picked ? 'picked' : '', filling ? 'fill-to' : '']
+                      .filter(Boolean)
+                      .join(' ')
+                    const body =
+                      live && edit.surface === 'cell' ? (
+                        <input
+                          data-role="cell-editor"
+                          className="cell-input"
+                          value={bar}
+                          autoFocus
+                          aria-label={`${addrName(r, c)} 编辑`}
+                          onChange={(event) => {
+                            draftRef.current = event.target.value
+                            pickRef.current = false
+                            setBar(event.target.value)
+                          }}
+                          onKeyDown={onEditKey}
+                          onBlur={(event) => {
+                            const next = event.relatedTarget
+                            if (next instanceof HTMLElement && next.dataset.role === 'formula') {
+                              beginEdit(draftRef.current, 'bar', { r, c })
+                              return
+                            }
+                            commitDraft()
+                          }}
+                        />
+                      ) : (
+                        <span className={!look?.align && numeric ? 'num' : undefined}>{text}</span>
+                      )
                     return (
                       <div
                         key={c}
-                        className={current ? 'cell active' : selected ? 'cell range' : 'cell'}
-                        style={{ width: colWidth(c), background: look?.fill, color: look?.color }}
+                        className={className}
+                        style={{ width: colWidth(c), height, ...(span || hidden ? {} : lookInline(look)) }}
                         onMouseDown={(event) => onCellMouseDown(r, c, event)}
                         onMouseEnter={() => {
                           if (dragging && !editRef.current) setHead({ r, c })
                         }}
-                        onDoubleClick={() => beginEdit(raw, 'cell', { r, c })}
+                        onDoubleClick={() => {
+                          if (gatherRef.current) return
+                          beginEdit(raw, 'cell', { r, c })
+                        }}
                       >
-                        {live && edit.surface === 'cell' ? (
-                          <input
-                            data-role="cell-editor"
-                            className="cell-input"
-                            value={bar}
-                            autoFocus
-                            aria-label={`${addrName(r, c)} 编辑`}
-                            onChange={(event) => {
-                              draftRef.current = event.target.value
-                              setBar(event.target.value)
-                            }}
-                            onKeyDown={onEditKey}
-                            onBlur={(event) => {
-                              const next = event.relatedTarget
-                              if (next instanceof HTMLElement && next.dataset.role === 'formula') {
-                                beginEdit(draftRef.current, 'bar', { r, c })
-                                return
-                              }
-                              commitDraft()
-                            }}
-                          />
-                        ) : (
-                          <span className={numeric ? 'num' : undefined}>{text}</span>
+                        {span ? (
+                          <div className="merge-face" style={{ width: spanW, height: spanH, ...lookInline(look) }}>
+                            {body}
+                          </div>
+                        ) : hidden ? null : (
+                          body
                         )}
                       </div>
                     )
@@ -889,6 +1280,15 @@ export function SheetEditor({
                 </div>
               )
             })}
+            {!gather && !edit && (
+              <button
+                type="button"
+                className="fill-handle"
+                aria-label="拖动填充。按住 Ctrl 原样复制，不按则按序列递增"
+                style={{ left: colLeft(box.c2) + colWidth(box.c2) - 5, top: rowTop(box.r2) + rowHeightOf(box.r2) - 5 }}
+                onMouseDown={onFillStart}
+              />
+            )}
           </div>
         </div>
       </div>
@@ -1004,6 +1404,50 @@ function colName(index: number) {
     n = Math.floor((n - 1) / 26)
   }
   return out
+}
+
+function mergeMaps(merges: SheetTab['merges']) {
+  const anchor = new Map<string, { rs: number; cs: number }>()
+  const hide = new Set<string>()
+  const rows = new Set<number>()
+  for (const merge of merges ?? []) {
+    if (merge.rs < 1 || merge.cs < 1 || (merge.rs < 2 && merge.cs < 2)) continue
+    anchor.set(`${merge.r}:${merge.c}`, { rs: merge.rs, cs: merge.cs })
+    rows.add(merge.r)
+    for (let r = merge.r; r < merge.r + merge.rs; r++) {
+      for (let c = merge.c; c < merge.c + merge.cs; c++) {
+        if (r === merge.r && c === merge.c) continue
+        hide.add(`${r}:${c}`)
+      }
+    }
+  }
+  return { anchor, hide, rows }
+}
+
+function edgeCss(edge: CellEdge | undefined) {
+  if (edge === 'double') return '3px double #000'
+  if (edge === 'medium') return '2px solid #000'
+  if (edge === 'thick') return '3px solid #000'
+  if (edge === 'thin') return '1px solid #000'
+  return undefined
+}
+
+function lookInline(look: CellLook | undefined) {
+  if (!look) return {}
+  return {
+    background: look.fill,
+    color: look.color,
+    fontWeight: look.bold ? 700 : undefined,
+    fontSize: look.sz ? Math.round((look.sz * 96) / 72) : undefined,
+    fontFamily: look.face,
+    textAlign: look.align,
+    whiteSpace: look.wrap ? ('pre-wrap' as const) : undefined,
+    lineHeight: look.wrap ? 1.25 : undefined,
+    borderTop: edgeCss(look.top),
+    borderRight: edgeCss(look.right),
+    borderBottom: edgeCss(look.bottom),
+    borderLeft: edgeCss(look.left),
+  }
 }
 
 function shown(raw: string, computed: string) {

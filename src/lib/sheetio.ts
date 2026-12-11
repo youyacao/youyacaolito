@@ -12,9 +12,10 @@
 
 import * as XLSX from 'xlsx'
 import { createGridView, isFormulaError } from './formula'
-import { cleanSheetName, SHEET_MAX_COL, SHEET_MAX_ROW, trimRows, viewSize, type CellLooks, type SheetTab } from './grid'
+import { cleanSheetName, SHEET_MAX_COL, SHEET_MAX_ROW, trimRows, viewSize, type SheetTab } from './grid'
 import { decryptXlsx, isEncryptedXlsx } from './office-crypto'
 import { readLooks, stampLooks } from './sheet-style'
+import { readXlsFrames, type SheetFrame } from './xls-style'
 
 export async function readSheets(buffer: ArrayBuffer, filename: string, password?: string): Promise<SheetTab[]> {
   const ext = filename.split('.').pop()?.toLowerCase() ?? ''
@@ -24,11 +25,11 @@ export async function readSheets(buffer: ArrayBuffer, filename: string, password
       ? XLSX.read(decodeCsv(source), { type: 'string', cellFormula: true, cellDates: true })
       : XLSX.read(new Uint8Array(source), { type: 'array', cellFormula: true, cellDates: true })
   if (!book.SheetNames.length) return [emptyTab('工作表1')]
-  const looks = ext === 'csv' ? [] : await readLooks(source.slice(0))
+  const frames = ext === 'csv' ? [] : ext === 'xls' ? await readXlsFrames(source.slice(0)) : await readLooks(source.slice(0))
   return book.SheetNames.map((name, index) => {
     const rows = sheetToRows(book.Sheets[name])
-    const styles = looks[index]
-    return { name, rows, ...sized(rows, styles), ...(styles ? { styles } : {}) }
+    const frame = frames[index] ?? {}
+    return { name, rows, ...sized(rows, frame), ...frame }
   })
 }
 
@@ -42,9 +43,7 @@ export async function sheetsToBlob(sheets: SheetTab[]): Promise<Blob> {
     XLSX.utils.book_append_sheet(book, rowsToSheet(sheet.rows), name)
   })
   const out = XLSX.write(book, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer
-  const styled = source.some((sheet) => sheet.styles && Object.keys(sheet.styles).length)
-    ? await stampLooks(out, source)
-    : out
+  const styled = source.some((sheet) => hasFrame(sheet)) ? await stampLooks(out, source) : out
   return new Blob([styled], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   })
@@ -80,16 +79,35 @@ export function rowsToCsv(rows: string[][]): string {
   return `\uFEFF${lines.join('\r\n')}`
 }
 
-function sized(rows: string[][], styles?: CellLooks): { rowCount: number; colCount: number } {
+function hasFrame(sheet: SheetTab): boolean {
+  return Boolean(
+    (sheet.styles && Object.keys(sheet.styles).length) ||
+      sheet.widths?.some((value) => value > 0) ||
+      sheet.heights?.some((value) => value > 0) ||
+      sheet.merges?.length,
+  )
+}
+
+function sized(rows: string[][], frame?: SheetFrame): { rowCount: number; colCount: number } {
   const base = viewSize(rows)
   let maxR = -1
   let maxC = -1
-  for (const key of Object.keys(styles ?? {})) {
+  for (const key of Object.keys(frame?.styles ?? {})) {
     const [r, c] = key.split(':').map(Number)
     if (Number.isInteger(r)) maxR = Math.max(maxR, r)
     if (Number.isInteger(c)) maxC = Math.max(maxC, c)
   }
-  if (maxR < 0) return base
+  for (const merge of frame?.merges ?? []) {
+    maxR = Math.max(maxR, merge.r + merge.rs - 1)
+    maxC = Math.max(maxC, merge.c + merge.cs - 1)
+  }
+  frame?.widths?.forEach((value, index) => {
+    if (value > 0) maxC = Math.max(maxC, index)
+  })
+  frame?.heights?.forEach((value, index) => {
+    if (value > 0) maxR = Math.max(maxR, index)
+  })
+  if (maxR < 0 && maxC < 0) return base
   return {
     rowCount: Math.max(base.rowCount, maxR + 1),
     colCount: Math.max(base.colCount, maxC + 1),

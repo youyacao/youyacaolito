@@ -51,6 +51,54 @@ export function addrName(r: number, c: number): string {
   return `${indexToCol(c)}${r + 1}`
 }
 
+export function shiftFormula(formula: string, dr: number, dc: number): string {
+  if (!formula.startsWith('=') || (dr === 0 && dc === 0)) return formula
+  return formula.replace(/(\$?)([A-Za-z]+)(\$?)(\d+)/g, (all, colLock: string, col: string, rowLock: string, rowText: string) => {
+    const c = colToIndex(col)
+    const r = Number(rowText) - 1
+    if (c < 0 || !Number.isInteger(r)) return all
+    const nextC = colLock ? c : c + dc
+    const nextR = rowLock ? r : r + dr
+    if (nextC < 0 || nextR < 0) return '#REF!'
+    return `${colLock}${indexToCol(nextC)}${rowLock}${nextR + 1}`
+  })
+}
+
+export function formatRefs(cells: CellAddr[]): string {
+  const uniq = new Map<string, CellAddr>()
+  for (const cell of cells) uniq.set(`${cell.r}:${cell.c}`, cell)
+  const list = [...uniq.values()]
+  if (!list.length) return ''
+  let minR = list[0].r
+  let maxR = list[0].r
+  let minC = list[0].c
+  let maxC = list[0].c
+  for (const cell of list) {
+    minR = Math.min(minR, cell.r)
+    maxR = Math.max(maxR, cell.r)
+    minC = Math.min(minC, cell.c)
+    maxC = Math.max(maxC, cell.c)
+  }
+  if (list.length === (maxR - minR + 1) * (maxC - minC + 1)) {
+    if (list.length === 1) return addrName(minR, minC)
+    return `${addrName(minR, minC)}:${addrName(maxR, maxC)}`
+  }
+  list.sort((a, b) => a.r - b.r || a.c - b.c)
+  return list.map((cell) => addrName(cell.r, cell.c)).join(',')
+}
+
+export function formulaFor(kind: string, cells: CellAddr[]): string {
+  const uniq = new Map<string, CellAddr>()
+  for (const cell of cells) uniq.set(`${cell.r}:${cell.c}`, cell)
+  const list = [...uniq.values()].sort((a, b) => a.r - b.r || a.c - b.c)
+  if (!list.length) return ''
+  if (kind === '+' || kind === '-' || kind === '*' || kind === '/') {
+    return `=${list.map((cell) => addrName(cell.r, cell.c)).join(kind)}`
+  }
+  const name = kind.toUpperCase()
+  return `=${name}(${formatRefs(list)})`
+}
+
 function formatNum(value: number): string {
   if (!Number.isFinite(value)) return '#ERR'
   const rounded = Math.round((value + Number.EPSILON) * 1e10) / 1e10
